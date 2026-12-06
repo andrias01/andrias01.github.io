@@ -1212,6 +1212,7 @@
   });
   $('fab').addEventListener('click', () => openMovModal());
   $('logoutSide').addEventListener('click', () => logout());
+  $('logoutTop').addEventListener('click', () => { if (confirm('¿Cerrar sesión?')) logout(); });
   window.addEventListener('hashchange', () => { const h = location.hash.replace('#', ''); if (st.data && h !== st.view && VIEWS.some((v) => v.id === h)) go(h); });
 
   // Solo para pruebas del modo demo

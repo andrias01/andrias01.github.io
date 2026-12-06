@@ -6,6 +6,14 @@
   <meta name="robots" content="noindex, nofollow" />
   <meta name="theme-color" content="#0f1115" />
   <title>Finanzas personales</title>
+  <link rel="icon" href="img/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="img/favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="apple-touch-icon" href="img/apple-touch-icon.png" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Finanzas" />
   <link rel="stylesheet" href="css/fin.css" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
@@ -14,7 +22,7 @@
 
   <!-- Login -->
   <div id="loginView" class="login">
-    <div class="logo">🔒</div>
+    <div class="logo"><img src="img/favicon.svg" alt="" width="76" height="76" /></div>
     <h1>Finanzas personales</h1>
     <p class="muted">Área privada. Inicia sesión con la cuenta de Google autorizada.</p>
     <div id="googleBtn"></div>
@@ -35,6 +43,7 @@
         <h1 id="viewTitle">Inicio</h1>
         <span class="sync" id="syncStatus"></span>
         <img class="avatar hidden" id="userAvatar" alt="" referrerpolicy="no-referrer" />
+        <button class="btn sm logout-top" id="logoutTop" title="Cerrar sesion" aria-label="Cerrar sesion"><span aria-hidden="true">↩</span><span class="logout-txt">Salir</span></button>
       </header>
       <main class="content" id="view"></main>
     </div>

@@ -141,6 +141,14 @@ Si quieres ver cómo se ve antes de configurar nada: `https://andrias01.github.i
 | Carga pero no trae datos | `API_URL` mal pegada (debe terminar en `/exec`) o la implementación no quedó como "Cualquier usuario" |
 | Cambiaste `Code.gs` y no pasa nada | Falta volver a implementar: ver "Actualizar el backend" abajo |
 
+### 5. Icono e instalación en el celular
+Ya viene listo: `finanzas.html` trae el icono de pestaña (`img/favicon.svg`) y un `manifest.webmanifest` que la vuelve instalable.
+
+- **Android (Chrome)**: abre `finanzas.html` → menú ⋮ → **Instalar aplicación** / **Agregar a pantalla principal**. Queda con icono propio y abre sin barra del navegador.
+- **iPhone (Safari)**: botón **Compartir** → **Agregar a pantalla de inicio**.
+
+Para cambiar el icono reemplaza los archivos de `img/` conservando los nombres y tamaños: `favicon.svg`, `favicon-32.png`, `apple-touch-icon.png` (180×180), `icon-192.png` e `icon-512.png`. Los PNG deben ser cuadrados y sin transparencia; Android recorta un círculo del centro, así que deja margen en los bordes.
+
 ### Actualizar el backend
 Si cambias `Code.gs` o `FinCalc.gs`: **Implementar → Gestionar implementaciones → ✏️ Editar → Versión: Nueva versión → Implementar**. Así la URL `/exec` no cambia.
 Si vienes de la versión 1, vuelve a ejecutar `setup` una vez.
