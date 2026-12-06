@@ -769,7 +769,7 @@
         <div class="card"><h2>Lector de facturas con IA</h2>
           <p>${ia.configurada ? status('bien', 'Activo') + ` <span class="muted small">Proveedor: ${esc(ia.proveedor)}</span>` : status('alerta', 'Sin configurar')}</p>
           <p class="small muted">Toma una foto de una factura, recibo o desprendible de nómina desde el botón ＋ → "Escanear". La IA llena el formulario y tú validas antes de guardar.
-          ${ia.configurada ? '' : 'Para activarlo agrega <code>AI_PROVIDER</code> y tu clave (<code>GEMINI_API_KEY</code> o <code>ANTHROPIC_API_KEY</code>) en las Propiedades del script de Apps Script. Mira el README.'}</p>
+          ${ia.configurada ? '' : 'Para activarlo agrega <code>AI_PROVIDER</code> = <code>openai</code> y tu clave <code>OPENAI_API_KEY</code> en las Propiedades del script de Apps Script. Mira el README.'}</p>
           <h2 style="margin-top:18px">Datos</h2>
           <div class="btn-row"><button class="btn" id="dCsv">⬇ Exportar movimientos (CSV)</button><button class="btn" id="dReload">↻ Recargar</button><button class="btn danger" id="dLogout">↩ Cerrar sesión</button></div>
         </div>

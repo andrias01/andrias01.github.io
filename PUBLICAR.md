@@ -41,6 +41,8 @@ Al final tendrás tu página en `https://TU-USUARIO.github.io`.
 Sigue la sección **Instalación** del `README.md` (Google Sheet + Apps Script + Client ID).
 En el Client ID de Google, en **Orígenes de JavaScript autorizados**, pon `https://TU-USUARIO.github.io`.
 Luego pega tus dos valores en `js/config.js` y súbelo de nuevo.
+Si quieres el lector de facturas con foto, agrega también `AI_PROVIDER` = `openai` y tu `OPENAI_API_KEY`
+en las Propiedades del script (paso 3 del `README.md`).
 
 ## Más adelante: trabajar con Git desde tu PC (opcional)
 Cuando te sientas cómodo, instala **GitHub Desktop** (https://desktop.github.com), usa

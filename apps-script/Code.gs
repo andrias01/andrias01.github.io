@@ -8,9 +8,11 @@
  * Propiedades del script (Configuración del proyecto > Propiedades del script):
  *   OWNER_EMAIL        tu correo de Google (el único que puede entrar)
  *   CLIENT_ID          ID de cliente OAuth web (…apps.googleusercontent.com)
- *   AI_PROVIDER        'gemini' o 'claude' (para leer facturas con foto)
- *   GEMINI_API_KEY     si usas Gemini (tiene nivel gratuito)
+ *   AI_PROVIDER        'openai' (por defecto), 'gemini' o 'claude' (para leer facturas con foto)
+ *   OPENAI_API_KEY     si usas OpenAI
+ *   GEMINI_API_KEY     si usas Gemini
  *   ANTHROPIC_API_KEY  si usas Claude
+ *   OPENAI_MODEL       opcional, por defecto 'gpt-4o-mini'
  *   GEMINI_MODEL       opcional, por defecto 'gemini-flash-latest'
  *   CLAUDE_MODEL       opcional, por defecto 'claude-haiku-5-5'
  */
@@ -104,8 +106,8 @@ function entity_(name) { if (!ENTITIES[name]) throw new Error('entidad inválida
 
 function bootstrap_(user) {
   const p = PropertiesService.getScriptProperties();
-  const prov = (p.getProperty('AI_PROVIDER') || '').toLowerCase();
-  const key = prov === 'claude' ? p.getProperty('ANTHROPIC_API_KEY') : p.getProperty('GEMINI_API_KEY');
+  const prov = (p.getProperty('AI_PROVIDER') || AI_DEFAULT_PROVIDER).toLowerCase();
+  const key = AI_KEY_PROP[prov] ? p.getProperty(AI_KEY_PROP[prov]) : null;
   return {
     user: user,
     movimientos: readAll_('movimientos'),
@@ -273,12 +275,15 @@ function saveConfig_(newCfg) {
 
 // ================= Lectura de facturas con IA =================
 
+const AI_DEFAULT_PROVIDER = 'openai';
+const AI_KEY_PROP = { openai: 'OPENAI_API_KEY', gemini: 'GEMINI_API_KEY', claude: 'ANTHROPIC_API_KEY' };
+
 function scanReceipt_(imageB64, mime) {
   if (!imageB64) throw new Error('imagen requerida');
   if (['image/jpeg', 'image/png', 'image/webp'].indexOf(mime) < 0) throw new Error('formato no soportado');
   if (imageB64.length > 8 * 1024 * 1024) throw new Error('imagen muy grande');
   const p = PropertiesService.getScriptProperties();
-  const prov = (p.getProperty('AI_PROVIDER') || 'gemini').toLowerCase();
+  const prov = (p.getProperty('AI_PROVIDER') || AI_DEFAULT_PROVIDER).toLowerCase();
   const centros = readAll_('centros').filter((c) => c.activo !== false).map((c) => c.nombre);
   const hoy = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
 
@@ -293,10 +298,36 @@ function scanReceipt_(imageB64, mime) {
     'Si no ves la fecha usa ' + hoy + '. Si el recibo muestra número de cuotas, ponlo; si no, 1. ' +
     'centroSugerido debe ser uno de: ' + JSON.stringify(centros) + '. Si algo no es legible, déjalo vacío y explícalo en notas.';
 
-  const text = prov === 'claude' ? callClaude_(p, prompt, imageB64, mime) : callGemini_(p, prompt, imageB64, mime);
+  const fn = { openai: callOpenAI_, gemini: callGemini_, claude: callClaude_ }[prov];
+  if (!fn) throw new Error('AI_PROVIDER inválido: usa openai, gemini o claude');
+  const text = fn(p, prompt, imageB64, mime);
   const m = String(text).replace(/```json|```/g, '').match(/\{[\s\S]*\}/);
   if (!m) throw new Error('La IA no devolvió datos legibles');
   return JSON.parse(m[0]);
+}
+
+function callOpenAI_(p, prompt, b64, mime) {
+  const key = p.getProperty('OPENAI_API_KEY');
+  if (!key) throw new Error('Falta OPENAI_API_KEY en Propiedades del script');
+  const model = p.getProperty('OPENAI_MODEL') || 'gpt-4o-mini';
+  const res = UrlFetchApp.fetch('https://api.openai.com/v1/chat/completions', {
+    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    headers: { Authorization: 'Bearer ' + key },
+    payload: JSON.stringify({
+      model: model, max_completion_tokens: 4000,
+      response_format: { type: 'json_object' },
+      messages: [{
+        role: 'user',
+        content: [
+          { type: 'text', text: prompt },
+          { type: 'image_url', image_url: { url: 'data:' + mime + ';base64,' + b64, detail: 'high' } },
+        ],
+      }],
+    }),
+  });
+  const data = JSON.parse(res.getContentText());
+  if (res.getResponseCode() !== 200) throw new Error('OpenAI: ' + ((data.error && data.error.message) || res.getResponseCode()));
+  return (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || '';
 }
 
 function callGemini_(p, prompt, b64, mime) {

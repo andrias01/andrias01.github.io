@@ -51,7 +51,7 @@ Cómo se calculan las tarjetas: una compra entra al corte siguiente y se paga en
 5. **Configuración del proyecto (⚙️)**: en Zona horaria elige `(GMT-05:00) Bogotá`. Abajo, en **Propiedades del script**, agrega:
    - `OWNER_EMAIL` = tu correo de Google
    - `CLIENT_ID` = lo obtienes en el paso 2
-   - (opcional, lector de facturas) `AI_PROVIDER` = `gemini` y `GEMINI_API_KEY` = tu clave (paso 3)
+   - (opcional, lector de facturas) `AI_PROVIDER` = `openai` y `OPENAI_API_KEY` = tu clave (paso 3)
 6. En el editor elige la función `setup` y pulsa **Ejecutar**. Acepta los permisos (hoja de cálculo, conexiones externas, enviar correo y activadores). Se crean las hojas, los centros de costo iniciales y el recordatorio diario de las 7 a.m.
 7. **Implementar → Nueva implementación → Tipo: Aplicación web**
    - Ejecutar como: **Yo**
@@ -65,16 +65,81 @@ Cómo se calculan las tarjetas: una compra entra al corte siguiente y se paga en
    - Orígenes de JavaScript autorizados: `https://andrias01.github.io` (y `http://localhost:8000` si quieres probar en tu PC).
 4. Copia el Client ID y pégalo en la propiedad `CLIENT_ID` del Apps Script.
 
-### 3. Lector de facturas con IA (opcional)
-- **Gemini (recomendado para empezar, tiene nivel gratuito)**: crea una clave en https://aistudio.google.com/apikey y ponla en `GEMINI_API_KEY` con `AI_PROVIDER` = `gemini`.
-  Ojo: en el nivel gratuito Google puede usar lo que envías para mejorar sus productos. Si no quieres eso con tus facturas, activa la facturación en esa clave (el costo por foto es mínimo).
-- **Claude (pago por uso)**: crea una clave en https://console.anthropic.com, ponla en `ANTHROPIC_API_KEY` y usa `AI_PROVIDER` = `claude`.
-- La clave queda solo en Apps Script, nunca en GitHub. Para cambiar de modelo usa `GEMINI_MODEL` o `CLAUDE_MODEL`.
+### 3. Lector de facturas con IA (opcional) — OpenAI
+Es lo que permite tomarle foto a una factura y que el formulario se llene solo.
 
-### 4. Sitio
-1. En `js/config.js` pega `GOOGLE_CLIENT_ID` y `API_URL`.
-2. Sube los archivos a tu repositorio `andrias01.github.io`.
-3. Entra a `https://andrias01.github.io/finanzas.html` e inicia sesión.
+1. Entra a https://platform.openai.com/api-keys e inicia sesión.
+2. **Create new secret key**, cópiala (empieza por `sk-...`; solo se muestra una vez).
+3. OpenAI es de pago por uso: en **Settings → Billing** carga un saldo mínimo (unos 5 USD alcanzan para cientos de facturas).
+4. En Apps Script, **Configuración del proyecto (⚙️) → Propiedades del script**, agrega:
+   - `AI_PROVIDER` = `openai`
+   - `OPENAI_API_KEY` = la clave que copiaste
+   - `OPENAI_MODEL` (opcional) = por defecto `gpt-4o-mini`, que es el más barato con visión. Si quieres otro modelo, pon aquí su id.
+
+La clave queda **solo** en las propiedades de tu Apps Script: nunca viaja al navegador ni se sube a GitHub.
+Si no configuras nada, la app funciona igual; simplemente el botón "Escanear" avisará que la IA está sin configurar.
+
+<details>
+<summary>Otros proveedores (opcional)</summary>
+
+- **Gemini**: clave en https://aistudio.google.com/apikey → `GEMINI_API_KEY` con `AI_PROVIDER` = `gemini` (modelo: `GEMINI_MODEL`). Tiene nivel gratuito, pero en ese nivel Google puede usar lo que envías para mejorar sus productos.
+- **Claude**: clave en https://console.anthropic.com → `ANTHROPIC_API_KEY` con `AI_PROVIDER` = `claude` (modelo: `CLAUDE_MODEL`).
+</details>
+
+### 4. Publicar el sitio
+Hasta aquí todo fue en Google (la hoja, el Apps Script y el Client ID). Este paso es el de **tu lado**: dejar la página en internet y decirle a dónde llamar.
+
+**4.1. Pega los dos valores en `js/config.js`**
+
+Abre `js/config.js` y reemplaza los dos textos de ejemplo por lo que conseguiste antes:
+
+| En `config.js` | Qué pegar ahí | De dónde salió |
+|---|---|---|
+| `GOOGLE_CLIENT_ID` | `123456789-abc...apps.googleusercontent.com` | Paso 2 (Google Cloud → Credenciales) |
+| `API_URL` | `https://script.google.com/macros/s/AKfy.../exec` | Paso 1.7 (la URL de la implementación, termina en `/exec`) |
+
+Queda así:
+
+```js
+window.APP_CONFIG = {
+  GOOGLE_CLIENT_ID: '123456789-abc123.apps.googleusercontent.com',
+  API_URL: 'https://script.google.com/macros/s/AKfycbx.../exec',
+  CURRENCY: 'COP',
+  LOCALE: 'es-CO',
+};
+```
+
+Estos dos valores **no son secretos**: cualquiera puede verlos en el navegador. Quien protege tus datos es el Apps Script, que solo responde si el token de Google pertenece a `OWNER_EMAIL`.
+
+**4.2. Sube los archivos a GitHub**
+
+Tu página vive en un repositorio llamado exactamente `andrias01.github.io` (tu usuario + `.github.io`). Eso es lo que hace que la dirección sea `https://andrias01.github.io`.
+
+- Si **nunca** lo has hecho: sigue `PUBLICAR.md`, que explica crear la cuenta, el repositorio y activar GitHub Pages desde el navegador.
+- Si ya lo tienes creado y clonado en tu PC, desde esta carpeta:
+
+```bash
+git add .
+git commit -m "Configurar finanzas"
+git push
+```
+
+Lo importante es que `index.html` y `finanzas.html` queden en la **raíz** del repositorio, no dentro de una subcarpeta.
+
+**4.3. Entra y prueba**
+
+Espera 1–3 minutos (GitHub tarda un poco en publicar) y abre `https://andrias01.github.io/finanzas.html`. Pulsa el botón de Google e inicia sesión con el correo que pusiste en `OWNER_EMAIL`.
+
+Si quieres ver cómo se ve antes de configurar nada: `https://andrias01.github.io/finanzas.html?demo=1` usa datos de ejemplo y no guarda nada.
+
+**Si algo falla:**
+
+| Qué ves | Causa casi siempre |
+|---|---|
+| El botón de Google no aparece o da error de origen | En el Client ID falta `https://andrias01.github.io` en **Orígenes de JavaScript autorizados** |
+| `unauthorized` | El correo con el que entraste no es el de `OWNER_EMAIL`, o `CLIENT_ID` en Apps Script no coincide con el de `config.js` |
+| Carga pero no trae datos | `API_URL` mal pegada (debe terminar en `/exec`) o la implementación no quedó como "Cualquier usuario" |
+| Cambiaste `Code.gs` y no pasa nada | Falta volver a implementar: ver "Actualizar el backend" abajo |
 
 ### Actualizar el backend
 Si cambias `Code.gs` o `FinCalc.gs`: **Implementar → Gestionar implementaciones → ✏️ Editar → Versión: Nueva versión → Implementar**. Así la URL `/exec` no cambia.
