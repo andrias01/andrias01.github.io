@@ -31,6 +31,8 @@ const NUMERIC = ['monto', 'cuotas', 'topeMensual', 'orden', 'cupo', 'diaCorte', 
 const BOOLEAN = ['esAhorro', 'activo', 'activa'];
 const DATES = ['fecha', 'proximaFecha', 'tasaFecha'];
 const MAX_ITEMS = 200; // maximo de items de desglose por movimiento
+// Súbela cada vez que cambien ENTITIES: la siguiente petición crea hojas y columnas que falten.
+const SCHEMA_VERSION = '3';
 const CONFIG_SHEET = 'Config';
 const DEFAULT_CONFIG = { moneda: 'COP', locale: 'es-CO', limiteUso: 30, diasAviso: 3, emailAlertas: true };
 
@@ -45,7 +47,7 @@ const DEFAULT_CENTROS = [
 
 /** Ejecuta UNA vez desde el editor. Crea/actualiza hojas, datos iniciales y el recordatorio diario. */
 function setup() {
-  Object.keys(ENTITIES).forEach((k) => ensureSheet_(ENTITIES[k].sheet, ENTITIES[k].headers));
+  migrarHojas_();
   const cfg = ensureSheet_(CONFIG_SHEET, ['clave', 'valor']);
   if (cfg.getLastRow() < 2) cfg.getRange(2, 1, Object.keys(DEFAULT_CONFIG).length, 2).setValues(Object.entries(DEFAULT_CONFIG));
 
@@ -74,6 +76,29 @@ function installTriggers() {
   ScriptApp.newTrigger('dailyAlerts').timeBased().everyDays(1).atHour(7).create();
 }
 
+/**
+ * Crea las hojas y columnas que falten. Se ejecuta sola en la primera petición
+ * después de actualizar el código, así no hay que volver a correr setup() a mano.
+ */
+function migrarHojas_() {
+  Object.keys(ENTITIES).forEach((k) => ensureSheet_(ENTITIES[k].sheet, ENTITIES[k].headers));
+  ensureSheet_(CONFIG_SHEET, ['clave', 'valor']);
+  PropertiesService.getScriptProperties().setProperty('SCHEMA_VERSION', SCHEMA_VERSION);
+}
+
+/** Migra una sola vez por versión del esquema; después solo cuesta leer una propiedad. */
+function migrarSiHaceFalta_() {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('SCHEMA_VERSION') === SCHEMA_VERSION) return;
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return; // otra petición ya está migrando
+  try {
+    if (props.getProperty('SCHEMA_VERSION') !== SCHEMA_VERSION) migrarHojas_();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function ensureSheet_(name, headers) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   let sh = ss.getSheetByName(name);
@@ -92,6 +117,7 @@ function doPost(e) {
     const body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     const user = verifyToken_(body.token);
     if (!user) return json_({ ok: false, error: 'unauthorized' });
+    migrarSiHaceFalta_();
     const p = body.payload || {};
     switch (body.action) {
       case 'bootstrap': return json_({ ok: true, data: bootstrap_(user) });
@@ -171,7 +197,9 @@ function fmtDate_(d) {
 }
 
 function readAll_(ent) {
-  const values = sheetOf_(ent).getDataRange().getValues();
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(ENTITIES[ent].sheet);
+  if (!sh || sh.getLastRow() < 1) return []; // hoja nueva todavía sin crear
+  const values = sh.getDataRange().getValues();
   const headers = values.shift().map(String);
   return values.filter((r) => r[0] !== '').map((r) => {
     const o = {};
@@ -476,6 +504,7 @@ function fxRate_(moneda) {
 /** Se ejecuta todos los días a las 7 a.m. (y desde Ajustes > "Enviar prueba"). */
 function dailyAlerts(forzar) {
   forzar = forzar === true;
+  migrarSiHaceFalta_();
   const cfg = readConfig_();
   if (!cfg.emailAlertas && !forzar) return { enviado: false, motivo: 'desactivado' };
   const owner = PropertiesService.getScriptProperties().getProperty('OWNER_EMAIL');

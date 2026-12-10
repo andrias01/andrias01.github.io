@@ -151,6 +151,7 @@ Si quieres ver cómo se ve antes de configurar nada: `https://andrias01.github.i
 | `unauthorized` | El correo con el que entraste no es el de `OWNER_EMAIL`, o `CLIENT_ID` en Apps Script no coincide con el de `config.js` |
 | Carga pero no trae datos | `API_URL` mal pegada (debe terminar en `/exec`) o la implementación no quedó como "Cualquier usuario" |
 | Cambiaste `Code.gs` y no pasa nada | Falta volver a implementar: ver "Actualizar el backend" abajo |
+| Dice "Ejecuta setup() primero" | Ejecuta `setup` una vez desde el editor de Apps Script |
 
 ### 5. Icono e instalación en el celular
 Ya viene listo: `finanzas.html` trae el icono de pestaña (`img/favicon.svg`) y un `manifest.webmanifest` que la vuelve instalable.
@@ -161,10 +162,11 @@ Ya viene listo: `finanzas.html` trae el icono de pestaña (`img/favicon.svg`) y 
 Para cambiar el icono reemplaza los archivos de `img/` conservando los nombres y tamaños: `favicon.svg`, `favicon-32.png`, `apple-touch-icon.png` (180×180), `icon-192.png` e `icon-512.png`. Los PNG deben ser cuadrados y sin transparencia; Android recorta un círculo del centro, así que deja margen en los bordes.
 
 ### Actualizar el backend
-Si cambias `Code.gs` o `FinCalc.gs`: **Implementar → Gestionar implementaciones → ✏️ Editar → Versión: Nueva versión → Implementar**. Así la URL `/exec` no cambia.
-Si vienes de la versión 1, vuelve a ejecutar `setup` una vez.
+Si cambias `Code.gs` o `FinCalc.gs`: **Implementar → Gestionar implementaciones → ✏️ Editar → Versión: Nueva versión → Implementar**. Así la URL `/exec` no cambia. Eso es todo: **las hojas y columnas nuevas se crean solas**.
 
-**Después de actualizar a la versión con desglose y dólares, vuelve a ejecutar `setup`**: crea la hoja `MovItems` y agrega a las hojas existentes las columnas nuevas (`montoDivisa`, `tasa` en Movimientos; `moneda`, `tasaCambio`, `tasaFecha`, `tasaFuente` en Cuentas). No se pierde nada de lo que ya tengas.
+La primera petición después de actualizar compara `SCHEMA_VERSION` con lo guardado en las propiedades del script y, si cambió, crea las hojas que falten y agrega al final las columnas nuevas de las que ya existen (nunca mueve ni borra las que tienes). Después solo cuesta leer una propiedad. Si llegas a agregar columnas a `ENTITIES`, súbele el número a `SCHEMA_VERSION` y se repite el proceso.
+
+Solo necesitas ejecutar `setup` a mano la primera vez que instalas (crea además los centros de costo iniciales y el recordatorio diario) o si vienes de la versión 1.
 
 ## Seguridad: qué protege y qué no
 - ✅ Solo un ID token válido de Google, emitido para tu Client ID y con tu correo verificado, obtiene datos.
