@@ -22,22 +22,33 @@ Google Sheet privada (solo en tu Drive)  →  hojas "Movimientos" y "Categorias"
 
 ## Módulos de la app de finanzas
 - **Inicio**: resumen del mes (ingresos, gastos, ahorro, disponible), alertas, topes por centro, estado de tarjetas y próximos ahorros.
-- **Movimientos**: lista por día con búsqueda y filtros (mes, tipo, centro, cuenta) y exportación a CSV.
-- **Indicadores**: día, 7/15/30 días, semana, mes, año o rango personalizado; comparación con el periodo anterior; ingresos y egresos por centro; topes; recomendaciones; comparar días, meses o años (A vs. B).
-- **Tarjetas**: cupo, deuda, disponible, semáforo de uso, cuánto puedes gastar, próximo corte y pago, mejor día para comprar, intereses y cuotas pendientes.
+- **Movimientos**: lista por día con búsqueda y filtros (mes, tipo, centro, cuenta) y exportación a CSV (movimientos y desglose).
+- **Indicadores**: día, 7/15/30 días, semana, mes, año o rango personalizado; comparación con el periodo anterior; ingresos y egresos por centro; topes; recomendaciones; comparar días, meses o años (A vs. B); y **en qué exactamente se va el dinero**, a partir del desglose de las facturas.
+- **Tarjetas**: cupo, deuda, disponible, semáforo de uso, cuánto puedes gastar, próximo corte y pago, mejor día para comprar, intereses y cuotas pendientes. Las cuentas en dólares muestran su saldo en US$ con el equivalente en pesos y un botón para actualizar la tasa.
 - **Traslados y retiros**: mueve dinero entre cuentas (débito → efectivo, efectivo → Nequi, pago de tarjeta, etc.). Según el canal (cajero, corresponsal, transferencia, consignación) calcula la comisión con las condiciones que configuraste en cada cuenta, incluidos los retiros gratis del mes, y la registra como gasto en "Comisiones bancarias". Cada cuenta muestra su saldo actual.
 - **Ahorro**: metas con frecuencia, recordatorio y registro de aportes.
 - **Ajustes**: centros de costo (crear, topes, ahorro), cuentas y tarjetas, preferencias, recordatorios y lector de facturas.
 - **Demo**: abre `finanzas.html?demo=1` para probar todo con datos de ejemplo (no guarda nada).
 
+### Al registrar un movimiento
+- **Descripción con autocompletado**: mientras escribes se filtran las descripciones que ya usaste (ordenadas por frecuencia) y debajo dice si es una que ya existe o una nueva. Al elegir una sugerencia se propone el centro de costo que sueles usar con ella. Lo que escribas y no exista simplemente se guarda al dar **Guardar**, y queda disponible para la próxima vez.
+- **Separador de miles**: el valor agrupa los miles mientras lo escribes (`1.234.567`). El punto que se escribe por costumbre se toma como separador de miles y la coma como decimal.
+- **Desglose por ítems**: cada gasto o ingreso puede guardar su detalle línea por línea (producto, cantidad y valor). Al escanear una factura o un desprendible de nómina la IA lo llena solo; también se puede escribir a mano con **＋ Ítem**. **Usar suma** pone el total del desglose como valor del movimiento. Ese detalle alimenta el indicador "En qué exactamente se va el dinero".
+- **Cuentas en dólares**: si el medio de pago es una cuenta en USD, el valor se escribe en dólares y debajo se ve el equivalente en pesos con la tasa aplicada. El libro siempre guarda pesos en `monto` (así los indicadores siguen siendo comparables) y además el valor original en `montoDivisa` y la `tasa` usada.
+
 ## Modelo de datos (Google Sheet)
 | Hoja | Columnas |
 |---|---|
-| Movimientos | id, fecha, tipo (Ingreso/Gasto/Transferencia), centro, cuenta, monto, cuotas, descripcion, notas, metaId, cuentaDestino, canal, refId, creado |
+| Movimientos | id, fecha, tipo (Ingreso/Gasto/Transferencia), centro, cuenta, monto, cuotas, descripcion, notas, metaId, cuentaDestino, canal, refId, montoDivisa, tasa, creado |
 | CentrosCosto | id, nombre, icono, color, topeMensual, esAhorro, activo, orden |
-| Cuentas | id, nombre, tipo (Crédito/Débito/Efectivo), cupo, diaCorte, diaPago, tasaEA, cuotaManejo, color, activa, saldoInicial, comCajero, comCorresponsal, comTransferencia, comConsignacion, retirosGratisMes |
+| Cuentas | id, nombre, tipo (Crédito/Débito/Efectivo), cupo, diaCorte, diaPago, tasaEA, cuotaManejo, color, activa, saldoInicial, comCajero, comCorresponsal, comTransferencia, comConsignacion, retirosGratisMes, moneda, tasaCambio, tasaFecha, tasaFuente |
+| MovItems | id, movId, fecha, tipo, centro, cuenta, descripcion, cantidad, valor, origen |
 | MetasAhorro | id, nombre, monto, frecuenciaDias, proximaFecha, objetivo, centro, cuenta, activa |
 | Config | moneda, locale, limiteUso, diasAviso, emailAlertas |
+
+`MovItems` guarda el desglose de cada factura: una fila por producto o concepto, con el centro, la cuenta y la fecha del movimiento al que pertenece (así los indicadores no tienen que cruzar hojas). Se reemplaza completo cada vez que guardas el movimiento y se borra solo cuando lo eliminas.
+
+Cuentas en dólares: `moneda` = `USD`, `tasaCambio` = cuántos pesos vale 1 US$, y `tasaFecha`/`tasaFuente` dicen de cuándo y de dónde salió esa tasa. `saldoInicial` de esa cuenta va en dólares. El botón **🤖 Actualizar equivalente** consulta, en este orden: la TRM oficial de Colombia (datos.gov.co), una tasa de mercado y, si ninguna responde, la IA que tengas configurada.
 
 Cómo se calculan las tarjetas: una compra entra al corte siguiente y se paga en la fecha de pago de ese corte. Con 2 o más cuotas se aplica la tasa E.A. convertida a mensual (cuota fija). Se asume que pagas cada cuota a tiempo. "Puedes gastar hasta" es lo menor entre el cupo disponible, el uso sano del cupo (30% por defecto) y tu flujo libre del mes.
 
@@ -152,6 +163,8 @@ Para cambiar el icono reemplaza los archivos de `img/` conservando los nombres y
 ### Actualizar el backend
 Si cambias `Code.gs` o `FinCalc.gs`: **Implementar → Gestionar implementaciones → ✏️ Editar → Versión: Nueva versión → Implementar**. Así la URL `/exec` no cambia.
 Si vienes de la versión 1, vuelve a ejecutar `setup` una vez.
+
+**Después de actualizar a la versión con desglose y dólares, vuelve a ejecutar `setup`**: crea la hoja `MovItems` y agrega a las hojas existentes las columnas nuevas (`montoDivisa`, `tasa` en Movimientos; `moneda`, `tasaCambio`, `tasaFecha`, `tasaFuente` en Cuentas). No se pierde nada de lo que ya tengas.
 
 ## Seguridad: qué protege y qué no
 - ✅ Solo un ID token válido de Google, emitido para tu Client ID y con tu correo verificado, obtiene datos.

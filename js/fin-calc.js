@@ -16,6 +16,7 @@
   const startOfWeek = (s) => { const d = parse(s); const wd = (d.getDay() + 6) % 7; d.setDate(d.getDate() - wd); return ymd(d); };
   const monthKey = (s) => String(s).slice(0, 7);
   const sum = (arr, f) => arr.reduce((a, x) => a + (f ? f(x) : x), 0);
+  const normTxt = (s) => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim().replace(/\s+/g, ' ');
 
   // ---------- Tarjetas de crédito ----------
   const tasaMensual = (ea) => { const e = Number(ea) || 0; return e > 0 ? Math.pow(1 + e / 100, 1 / 12) - 1 : 0; };
@@ -144,6 +145,27 @@
     }).filter((r) => r.gastos || r.ingresos);
   }
 
+  /**
+   * Agrupa el desglose de facturas (ítems) por descripción normalizada.
+   * Sirve para responder "¿en qué exactamente se me va el dinero?".
+   */
+  function porItem(items, opts) {
+    const o = opts || {};
+    const by = {};
+    items.forEach((it) => {
+      const valor = Number(it.valor) || 0;
+      if (o.soloPositivos && valor <= 0) return;
+      const clave = normTxt(it.descripcion);
+      if (!clave) return;
+      const b = by[clave] || (by[clave] = { clave, nombre: String(it.descripcion || '').trim(), total: 0, cantidad: 0, veces: 0, ultima: '', centro: '' });
+      b.total += valor;
+      b.cantidad += Number(it.cantidad) || 1;
+      b.veces += 1;
+      if (!b.ultima || String(it.fecha) >= b.ultima) { b.ultima = String(it.fecha || ''); b.nombre = String(it.descripcion || '').trim() || b.nombre; b.centro = it.centro || b.centro; }
+    });
+    return Object.keys(by).map((k) => by[k]).sort((a, b) => b.total - a.total);
+  }
+
   /** Serie temporal agrupada por día, semana o mes según la longitud del rango. */
   function serie(movs, desde, hasta, centrosById, gran) {
     const dias = diffDays(desde, hasta) + 1;
@@ -220,12 +242,32 @@
   // ---------- Cuentas: saldos, traslados y comisiones ----------
   const CANALES_RETIRO = ['Cajero', 'Corresponsal'];
 
+  // ---------- Monedas (cuentas en dólares) ----------
+  /** true si la cuenta lleva su saldo en dólares. */
+  const esUsd = (cuenta) => String((cuenta && cuenta.moneda) || 'COP').toUpperCase() === 'USD';
+  /** Tasa de cambio guardada en la cuenta (pesos por 1 dólar). */
+  const tasaCuenta = (cuenta) => Number(cuenta && cuenta.tasaCambio) || 0;
+  /** Convierte un saldo en moneda de la cuenta a pesos. */
+  const aCop = (cuenta, valor) => (esUsd(cuenta) ? (Number(valor) || 0) * tasaCuenta(cuenta) : Number(valor) || 0);
+  /**
+   * Valor de un movimiento expresado en la moneda de la cuenta.
+   * El libro siempre guarda "monto" en pesos; "montoDivisa" guarda el valor original en dólares.
+   */
+  function montoEnCuenta(mov, cuenta) {
+    const cop = Number(mov.monto) || 0;
+    if (!esUsd(cuenta)) return cop;
+    const div = Number(mov.montoDivisa);
+    if (div) return div;
+    const t = Number(mov.tasa) || tasaCuenta(cuenta);
+    return t > 0 ? cop / t : 0;
+  }
+
   /** Saldo de una cuenta de débito o efectivo: saldo inicial + ingresos − egresos ± traslados. */
   function saldoCuenta(cuenta, movs, hasta) {
     let s = Number(cuenta.saldoInicial) || 0;
     movs.forEach((m) => {
       if (hasta && m.fecha > hasta) return;
-      const v = Number(m.monto) || 0;
+      const v = montoEnCuenta(m, cuenta);
       if (m.tipo === 'Ingreso' && m.cuenta === cuenta.id) s += v;
       else if (m.tipo === 'Gasto' && m.cuenta === cuenta.id) s -= v;
       else if (m.tipo === 'Transferencia') {
@@ -292,8 +334,9 @@
   const FinCalc = {
     ymd, parse, today, addDays, addMonths, diffDays, startOfWeek, monthKey, daysInMonth, sum,
     tasaMensual, corteDeCompra, pagoDeCorte, planCuotas, estadoTarjeta,
-    totales, inRange, porCentro, porCuenta, serie, rangoAnterior, pctCambio, recomendaciones,
+    totales, inRange, porCentro, porCuenta, porItem, serie, rangoAnterior, pctCambio, recomendaciones,
     estadoMetas, siguienteFechaMeta, saldoCuenta, comisionTraslado, CANALES_RETIRO,
+    normTxt, esUsd, tasaCuenta, aCop, montoEnCuenta,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = FinCalc;
   else root.FinCalc = FinCalc;

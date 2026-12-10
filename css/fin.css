@@ -80,7 +80,7 @@ a{color:var(--accent)}
 .btn.sm{padding:6px 10px;font-size:.85rem}
 .btn:disabled{opacity:.55;cursor:default}
 .btn-row{display:flex;gap:8px;flex-wrap:wrap}
-label.f{display:flex;flex-direction:column;gap:5px;font-size:.85rem;color:var(--muted);min-width:0}
+.f{display:flex;flex-direction:column;gap:5px;font-size:.85rem;color:var(--muted);min-width:0}
 input,select,textarea{background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:10px 12px;width:100%;min-width:0}
 input:focus,select:focus,textarea:focus{outline:2px solid rgba(51,140,237,.5);border-color:var(--accent)}
 input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent)}
@@ -183,6 +183,22 @@ td.num,th.num{text-align:right}
 .scan-items{max-height:220px;overflow-y:auto}
 .scan-items .check{justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border)}
 .scan-items .check span:first-of-type{flex:1}
+
+/* Autocompletado de descripciones */
+.ac-wrap{position:relative}
+.ac-list{display:flex;flex-direction:column;gap:2px;margin-top:4px;max-height:184px;overflow-y:auto;background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:4px}
+.ac-item{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;text-align:left;background:none;border:0;border-radius:8px;padding:8px 10px;cursor:pointer;color:var(--text);font-size:.9rem}
+.ac-item:hover,.ac-item.on{background:rgba(51,140,237,.18)}
+.ac-item .ac-t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ac-item .ac-h{flex-shrink:0}
+
+/* Desglose de la factura */
+.item-rows{display:flex;flex-direction:column;gap:6px;max-height:260px;overflow-y:auto}
+.item-row{display:grid;grid-template-columns:1fr 56px 112px 34px;gap:6px;align-items:center}
+.item-row input{padding:7px 9px;font-size:.88rem}
+.item-row .it-x{padding:6px 8px;color:#ff8a8a}
+.fx-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px}
+@media (max-width:600px){.item-row{grid-template-columns:1fr 46px 96px 30px}}
 
 /* Toast */
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:28px;z-index:120;background:#0b0d11;border:1px solid var(--border);padding:11px 16px;border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.5);font-size:.92rem;max-width:90vw}

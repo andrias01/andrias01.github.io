@@ -15,17 +15,22 @@
  *   OPENAI_MODEL       opcional, por defecto 'gpt-4o-mini'
  *   GEMINI_MODEL       opcional, por defecto 'gemini-flash-latest'
  *   CLAUDE_MODEL       opcional, por defecto 'claude-haiku-5-5'
+ *
+ * Hojas: Movimientos, CentrosCosto, Cuentas, MetasAhorro, MovItems (desglose de facturas) y Config.
+ * Vuelve a ejecutar setup() después de actualizar este archivo: crea las hojas y columnas nuevas.
  */
 
 const ENTITIES = {
-  movimientos: { sheet: 'Movimientos', headers: ['id', 'fecha', 'tipo', 'centro', 'cuenta', 'monto', 'cuotas', 'descripcion', 'notas', 'metaId', 'cuentaDestino', 'canal', 'refId', 'creado'] },
+  movimientos: { sheet: 'Movimientos', headers: ['id', 'fecha', 'tipo', 'centro', 'cuenta', 'monto', 'cuotas', 'descripcion', 'notas', 'metaId', 'cuentaDestino', 'canal', 'refId', 'montoDivisa', 'tasa', 'creado'] },
   centros: { sheet: 'CentrosCosto', headers: ['id', 'nombre', 'icono', 'color', 'topeMensual', 'esAhorro', 'activo', 'orden'] },
-  cuentas: { sheet: 'Cuentas', headers: ['id', 'nombre', 'tipo', 'cupo', 'diaCorte', 'diaPago', 'tasaEA', 'cuotaManejo', 'color', 'activa', 'saldoInicial', 'comCajero', 'comCorresponsal', 'comTransferencia', 'comConsignacion', 'retirosGratisMes'] },
+  cuentas: { sheet: 'Cuentas', headers: ['id', 'nombre', 'tipo', 'cupo', 'diaCorte', 'diaPago', 'tasaEA', 'cuotaManejo', 'color', 'activa', 'saldoInicial', 'comCajero', 'comCorresponsal', 'comTransferencia', 'comConsignacion', 'retirosGratisMes', 'moneda', 'tasaCambio', 'tasaFecha', 'tasaFuente'] },
   metas: { sheet: 'MetasAhorro', headers: ['id', 'nombre', 'monto', 'frecuenciaDias', 'proximaFecha', 'objetivo', 'centro', 'cuenta', 'activa'] },
+  items: { sheet: 'MovItems', headers: ['id', 'movId', 'fecha', 'tipo', 'centro', 'cuenta', 'descripcion', 'cantidad', 'valor', 'origen'] },
 };
-const NUMERIC = ['monto', 'cuotas', 'topeMensual', 'orden', 'cupo', 'diaCorte', 'diaPago', 'tasaEA', 'cuotaManejo', 'frecuenciaDias', 'objetivo', 'saldoInicial', 'comCajero', 'comCorresponsal', 'comTransferencia', 'comConsignacion', 'retirosGratisMes'];
+const NUMERIC = ['monto', 'cuotas', 'topeMensual', 'orden', 'cupo', 'diaCorte', 'diaPago', 'tasaEA', 'cuotaManejo', 'frecuenciaDias', 'objetivo', 'saldoInicial', 'comCajero', 'comCorresponsal', 'comTransferencia', 'comConsignacion', 'retirosGratisMes', 'montoDivisa', 'tasa', 'tasaCambio', 'cantidad', 'valor'];
 const BOOLEAN = ['esAhorro', 'activo', 'activa'];
-const DATES = ['fecha', 'proximaFecha'];
+const DATES = ['fecha', 'proximaFecha', 'tasaFecha'];
+const MAX_ITEMS = 200; // maximo de items de desglose por movimiento
 const CONFIG_SHEET = 'Config';
 const DEFAULT_CONFIG = { moneda: 'COP', locale: 'es-CO', limiteUso: 30, diasAviso: 3, emailAlertas: true };
 
@@ -93,7 +98,9 @@ function doPost(e) {
       case 'save': return json_({ ok: true, data: upsert_(entity_(p.entity), p.record || {}) });
       case 'delete': return json_({ ok: true, data: remove_(entity_(p.entity), p.id) });
       case 'saveConfig': return json_({ ok: true, data: saveConfig_(p.config || {}) });
+      case 'saveItems': return json_({ ok: true, data: saveItems_(p.movId, p.base || {}, p.items || []) });
       case 'scanReceipt': return json_({ ok: true, data: scanReceipt_(p.image, p.mime) });
+      case 'fxRate': return json_({ ok: true, data: fxRate_(p.moneda) });
       case 'testAlerts': return json_({ ok: true, data: dailyAlerts(true) });
       default: return json_({ ok: false, error: 'unknown_action' });
     }
@@ -114,6 +121,7 @@ function bootstrap_(user) {
     centros: readAll_('centros'),
     cuentas: readAll_('cuentas'),
     metas: readAll_('metas'),
+    items: readAll_('items'),
     config: readConfig_(),
     ia: { configurada: !!(prov && key), proveedor: prov || null },
   };
@@ -242,8 +250,62 @@ function remove_(ent, id) {
     const sh = sheetOf_(ent);
     if (sh.getLastRow() < 2) throw new Error('no encontrado');
     const ids = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues();
-    for (let i = 0; i < ids.length; i++) if (String(ids[i][0]) === String(id)) { sh.deleteRow(i + 2); return { deleted: id }; }
+    for (let i = 0; i < ids.length; i++) if (String(ids[i][0]) === String(id)) {
+      sh.deleteRow(i + 2);
+      if (ent === 'movimientos') borrarItemsDe_(id); // el desglose se va con su movimiento
+      return { deleted: id };
+    }
     throw new Error('no encontrado');
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// ================= Desglose de facturas (items) =================
+
+/** Borra las filas de MovItems que pertenecen a un movimiento. */
+function borrarItemsDe_(movId) {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(ENTITIES.items.sheet);
+  if (!sh || sh.getLastRow() < 2) return 0;
+  const headers = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
+  const col = headers.indexOf('movId') + 1;
+  if (col < 1) return 0;
+  const vals = sh.getRange(2, col, sh.getLastRow() - 1, 1).getValues();
+  let n = 0;
+  for (let i = vals.length - 1; i >= 0; i--) if (String(vals[i][0]) === String(movId)) { sh.deleteRow(i + 2); n++; }
+  return n;
+}
+
+/** Reemplaza todo el desglose de un movimiento en una sola llamada. */
+function saveItems_(movId, base, items) {
+  if (!movId) throw new Error('movId requerido');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const sh = ensureSheet_(ENTITIES.items.sheet, ENTITIES.items.headers);
+    const headers = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
+    borrarItemsDe_(movId);
+    const limpios = (items || []).filter((it) => String((it && it.descripcion) || '').trim() !== '').slice(0, MAX_ITEMS);
+    const guardados = limpios.map((it) => {
+      const rec = normalize_('items', {
+        movId: movId,
+        fecha: base.fecha || '',
+        tipo: base.tipo || '',
+        centro: base.centro || '',
+        cuenta: base.cuenta || '',
+        descripcion: it.descripcion,
+        cantidad: Number(it.cantidad) > 0 ? Number(it.cantidad) : 1,
+        valor: Number(it.valor) || 0,
+        origen: it.origen || base.origen || '',
+      });
+      rec.id = Utilities.getUuid();
+      return rec;
+    });
+    if (guardados.length) {
+      const filas = guardados.map((r) => headers.map((h) => (h in r ? r[h] : '')));
+      sh.getRange(sh.getLastRow() + 1, 1, filas.length, headers.length).setValues(filas);
+    }
+    return { movId: movId, items: guardados };
   } finally {
     lock.releaseLock();
   }
@@ -294,6 +356,8 @@ function scanReceipt_(imageB64, mime) {
     '"medioPago":"Efectivo"|"Débito"|"Crédito"|"Desconocido","ultimos4":string,"cuotas":number,"centroSugerido":string,' +
     '"items":[{"descripcion":string,"cantidad":number,"valor":number}],"impuestos":number,"confianza":"alta"|"media"|"baja","notas":string}. ' +
     'Reglas: montos como números sin separadores de miles ni símbolo (ej. 125000.5); "valor" de cada ítem es el total de esa línea. ' +
+    'Incluye SIEMPRE el detalle línea por línea en "items" (es lo que permite saber en qué exactamente se va el dinero); ' +
+    'usa nombres cortos y genéricos para cada ítem (ej. "Arroz" en vez de "ARROZ DIANA X 5000G PROMO"), sin códigos ni referencias. ' +
     'Para nómina, total = neto pagado e items = devengados y deducciones (deducciones con valor negativo). ' +
     'Si no ves la fecha usa ' + hoy + '. Si el recibo muestra número de cuotas, ponlo; si no, 1. ' +
     'centroSugerido debe ser uno de: ' + JSON.stringify(centros) + '. Si algo no es legible, déjalo vacío y explícalo en notas.';
@@ -318,10 +382,7 @@ function callOpenAI_(p, prompt, b64, mime) {
       response_format: { type: 'json_object' },
       messages: [{
         role: 'user',
-        content: [
-          { type: 'text', text: prompt },
-          { type: 'image_url', image_url: { url: 'data:' + mime + ';base64,' + b64, detail: 'high' } },
-        ],
+        content: [{ type: 'text', text: prompt }].concat(b64 ? [{ type: 'image_url', image_url: { url: 'data:' + mime + ';base64,' + b64, detail: 'high' } }] : []),
       }],
     }),
   });
@@ -338,7 +399,7 @@ function callGemini_(p, prompt, b64, mime) {
     method: 'post', contentType: 'application/json', muteHttpExceptions: true,
     headers: { 'x-goog-api-key': key },
     payload: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: mime, data: b64 } }] }],
+      contents: [{ parts: [{ text: prompt }].concat(b64 ? [{ inline_data: { mime_type: mime, data: b64 } }] : []) }],
       generationConfig: { responseMimeType: 'application/json', temperature: 0 },
     }),
   });
@@ -356,12 +417,58 @@ function callClaude_(p, prompt, b64, mime) {
     headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' },
     payload: JSON.stringify({
       model: model, max_tokens: 2000,
-      messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: mime, data: b64 } }, { type: 'text', text: prompt }] }],
+      messages: [{ role: 'user', content: (b64 ? [{ type: 'image', source: { type: 'base64', media_type: mime, data: b64 } }] : []).concat([{ type: 'text', text: prompt }]) }],
     }),
   });
   const data = JSON.parse(res.getContentText());
   if (res.getResponseCode() !== 200) throw new Error('Claude: ' + ((data.error && data.error.message) || res.getResponseCode()));
   return data.content.filter((c) => c.type === 'text').map((c) => c.text).join('');
+}
+
+// ================= Tasa de cambio (dólar) =================
+
+/**
+ * Valor de 1 USD en pesos. Intenta, en orden: TRM oficial de Colombia,
+ * tasa de mercado y, si ninguna responde, le pregunta a la IA configurada.
+ */
+function fxRate_(moneda) {
+  const cur = String(moneda || 'USD').toUpperCase();
+  if (cur !== 'USD') throw new Error('Por ahora solo se actualiza el dólar (USD).');
+  const hoy = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+
+  // 1) TRM oficial (Datos Abiertos de Colombia).
+  try {
+    const res = UrlFetchApp.fetch('https://www.datos.gov.co/resource/32sa-8pi3.json?$limit=1&$order=vigenciadesde%20DESC', { muteHttpExceptions: true });
+    if (res.getResponseCode() === 200) {
+      const row = JSON.parse(res.getContentText())[0] || {};
+      const v = Number(row.valor);
+      if (v > 0) return { tasa: Math.round(v * 100) / 100, fecha: String(row.vigenciadesde || hoy).slice(0, 10), fuente: 'TRM oficial' };
+    }
+  } catch (err) { /* sigue con la siguiente fuente */ }
+
+  // 2) Tasa de mercado.
+  try {
+    const res = UrlFetchApp.fetch('https://open.er-api.com/v6/latest/USD', { muteHttpExceptions: true });
+    if (res.getResponseCode() === 200) {
+      const data = JSON.parse(res.getContentText());
+      const v = Number(data && data.rates && data.rates.COP);
+      if (v > 0) return { tasa: Math.round(v * 100) / 100, fecha: hoy, fuente: 'Tasa de mercado' };
+    }
+  } catch (err) { /* sigue con la IA */ }
+
+  // 3) IA (aproximada).
+  const p = PropertiesService.getScriptProperties();
+  const prov = (p.getProperty('AI_PROVIDER') || AI_DEFAULT_PROVIDER).toLowerCase();
+  const fn = { openai: callOpenAI_, gemini: callGemini_, claude: callClaude_ }[prov];
+  if (!fn) throw new Error('No pude consultar la tasa y no hay IA configurada.');
+  const text = fn(p, 'Hoy es ' + hoy + '. ¿Cuánto vale aproximadamente 1 dólar estadounidense en pesos colombianos? ' +
+    'Responde SOLO con JSON válido: {"tasa":number,"fecha":"YYYY-MM-DD","nota":string}. La tasa es un número sin separadores de miles.', '', '');
+  const m = String(text).replace(/```json|```/g, '').match(/\{[\s\S]*\}/);
+  if (!m) throw new Error('La IA no devolvió una tasa legible');
+  const out = JSON.parse(m[0]);
+  const v = Number(out.tasa);
+  if (!(v > 0)) throw new Error('La IA no devolvió una tasa válida');
+  return { tasa: Math.round(v * 100) / 100, fecha: /^\d{4}-\d{2}-\d{2}$/.test(out.fecha || '') ? out.fecha : hoy, fuente: 'IA (' + prov + ', aproximada)' };
 }
 
 // ================= Recordatorios diarios por correo =================

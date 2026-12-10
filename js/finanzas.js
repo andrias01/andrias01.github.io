@@ -39,6 +39,65 @@
     return _fmt.format(Math.round(n || 0));
   }
   const pct = (x) => `${Math.round((x || 0) * 100)}%`;
+
+  // ---- Montos escritos con separador de miles ----
+  let _seps = null, _sepsKey = '';
+  function seps() {
+    const loc = cfg().locale || 'es-CO';
+    if (loc !== _sepsKey) {
+      const parts = new Intl.NumberFormat(loc).formatToParts(12345.6);
+      const get = (t, d) => (parts.find((x) => x.type === t) || { value: d }).value;
+      _seps = { grp: get('group', '.'), dec: get('decimal', ',') };
+      _sepsKey = loc;
+    }
+    return _seps;
+  }
+  /** "1.234,50" -> 1234.5 (NaN si está vacío o no es un número). */
+  function parseMonto(v) {
+    const t = String(v ?? '').trim();
+    if (!t) return NaN;
+    const { grp, dec } = seps();
+    const n = Number(t.split(grp).join('').split(dec).join('.').replace(/[^\d.-]/g, ''));
+    return isFinite(n) ? n : NaN;
+  }
+  const numMonto = (v) => { const n = parseMonto(v); return isFinite(n) ? n : 0; };
+  /** 1234.5 -> "1.234,5" (sin símbolo de moneda). */
+  function fmtMiles(n, dec) {
+    if (n === '' || n == null || !isFinite(Number(n))) return '';
+    return new Intl.NumberFormat(cfg().locale || 'es-CO', { minimumFractionDigits: dec || 0, maximumFractionDigits: dec == null ? 2 : dec }).format(Number(n));
+  }
+  /** Agrupa los miles mientras se escribe, conservando la posición del cursor. */
+  function milesInput(el) {
+    if (!el || el.dataset.milesOn) return;
+    el.dataset.milesOn = '1';
+    const aplicar = () => {
+      const { dec } = seps();
+      const raw = el.value;
+      const caret = el.selectionStart == null ? raw.length : el.selectionStart;
+      const digitosAntes = raw.slice(0, caret).replace(/\D/g, '').length;
+      // Solo dígitos y el separador decimal del idioma: el punto que se escribe por costumbre se ignora.
+      const neg = /^\s*-/.test(raw);
+      const limpio = raw.replace(dec === '.' ? /[^\d.]/g : /[^\d,]/g, '');
+      const i = limpio.indexOf(dec);
+      const ent = (i >= 0 ? limpio.slice(0, i) : limpio).replace(/^0+(?=\d)/, '');
+      const decs = i >= 0 ? limpio.slice(i + 1).split(dec).join('').slice(0, 2) : null;
+      const out = (neg ? '-' : '') + (ent ? fmtMiles(Number(ent), 0) : decs !== null ? '0' : '') + (decs !== null ? dec + decs : '');
+      if (out === raw) return;
+      el.value = out;
+      let vistos = 0, pos = digitosAntes ? out.length : neg ? 1 : 0;
+      if (digitosAntes) for (let k = 0; k < out.length; k++) { if (/\d/.test(out[k])) { vistos++; if (vistos === digitosAntes) { pos = k + 1; break; } } }
+      try { el.setSelectionRange(pos, pos); } catch (_) { /* algunos inputs no permiten mover el cursor */ }
+    };
+    el.addEventListener('input', aplicar);
+    aplicar();
+  }
+
+  // ---- Cuentas en dólares ----
+  const esUsdCuenta = (k) => C.esUsd(k || {});
+  const tasaDe = (k) => Number((k || {}).tasaCambio) || 0;
+  const moneyUsd = (n) => 'US$ ' + fmtMiles(Number(n) || 0, 2);
+  /** Monto en la moneda de la cuenta (dólares si la cuenta lleva su saldo en USD). */
+  const moneyCuenta = (k, n) => (esUsdCuenta(k) ? moneyUsd(n) : money(n));
   const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
   const dateLong = (s) => cap(C.parse(s).toLocaleDateString('es-CO', { weekday: 'long', day: 'numeric', month: 'long' }));
   const dateShort = (s) => C.parse(s).toLocaleDateString('es-CO', { day: 'numeric', month: 'short' });
@@ -99,6 +158,8 @@
       if (action === 'bootstrap') return resolve(window.FinDemo.bootstrap());
       if (action === 'save') return resolve({ id: (p.record && p.record.id) || 'n' + Date.now() + Math.random().toString(16).slice(2, 6) });
       if (action === 'scanReceipt') return resolve(window.FinDemo.scan());
+      if (action === 'saveItems') return resolve({ movId: p.movId, items: (p.items || []).map((it, i) => ({ ...p.base, ...it, movId: p.movId, id: 'i' + Date.now() + i })) });
+      if (action === 'fxRate') return resolve({ tasa: 4120, fecha: C.today(), fuente: 'demo' });
       if (action === 'saveConfig') return resolve(Object.assign({}, st.data.config, p.config));
       if (action === 'testAlerts') return resolve({ enviado: false, motivo: 'demo' });
       resolve({});
@@ -127,9 +188,15 @@
     if (getToken()) start(); else google.accounts.id.prompt();
   }
 
+  /** Rellena lo que un backend anterior pueda no enviar todavía. */
+  function normalizarData(d) {
+    if (d && !Array.isArray(d.items)) d.items = [];
+    return d;
+  }
+
   async function start() {
     try {
-      st.data = await api('bootstrap');
+      st.data = normalizarData(await api('bootstrap'));
       $('loginError').textContent = '';
       $('loginView').classList.add('hidden');
       $('appView').classList.remove('hidden');
@@ -223,6 +290,73 @@
   const STATUS_TXT = { verde: 'Puedes usarla', amarillo: 'Con cuidado', rojo: 'No usar', bien: 'Bien', alerta: 'Atención', critico: 'Urgente', info: 'Dato' };
   const status = (k, txt) => `<span class="status ${k}">${STATUS_ICON[k] || ''} ${esc(txt || STATUS_TXT[k] || k)}</span>`;
 
+  /** Descripciones ya registradas, con el último uso de cada una (para autocompletar). */
+  function descripcionesUsadas() {
+    const by = {};
+    st.data.movimientos.forEach((mv) => {
+      const d = String(mv.descripcion || '').trim();
+      if (!d) return;
+      const clave = C.normTxt(d);
+      const b = by[clave] || (by[clave] = { clave, texto: d, n: 0, ultima: '', tipo: mv.tipo, centro: '', cuenta: '' });
+      b.n++;
+      if (mv.fecha >= b.ultima) { b.ultima = mv.fecha; b.texto = d; b.tipo = mv.tipo; b.centro = mv.centro || ''; b.cuenta = mv.cuenta || ''; }
+    });
+    return Object.keys(by).map((k) => by[k]);
+  }
+
+  /** Nombres de ítems ya registrados, para sugerirlos al escribir el desglose. */
+  function nombresItems() {
+    const by = {};
+    (st.data.items || []).forEach((it) => { const d = String(it.descripcion || '').trim(); if (d) by[C.normTxt(d)] = d; });
+    return Object.keys(by).sort().map((k) => by[k]).slice(0, 400);
+  }
+
+  /**
+   * Autocompletado sobre un input de texto.
+   * items() devuelve [{clave, texto, hint}]; onPick recibe la sugerencia elegida.
+   * Lo que se escriba y no exista simplemente se guarda como nuevo.
+   */
+  function autocomplete(input, panel, items, onPick, onType) {
+    let lista = [], sel = -1;
+    const cerrar = () => { panel.innerHTML = ''; panel.classList.add('hidden'); sel = -1; };
+    const marcar = () => {
+      panel.querySelectorAll('.ac-item').forEach((b, i) => b.classList.toggle('on', i === sel));
+      const on = panel.querySelector('.ac-item.on');
+      if (on && on.scrollIntoView) on.scrollIntoView({ block: 'nearest' });
+    };
+    const pintar = () => {
+      const q = C.normTxt(input.value);
+      const pref = [], resto = [];
+      items().forEach((x) => {
+        if (!q) { pref.push(x); return; }
+        const i = x.clave.indexOf(q);
+        if (i === 0) pref.push(x); else if (i > 0) resto.push(x);
+      });
+      lista = pref.concat(resto).slice(0, 8);
+      if (!lista.length || (lista.length === 1 && lista[0].clave === q)) return cerrar();
+      panel.innerHTML = lista.map((x, i) => `<button type="button" class="ac-item ${i === sel ? 'on' : ''}" data-i="${i}"><span class="ac-t">${esc(x.texto)}</span><span class="small muted ac-h">${esc(x.hint || '')}</span></button>`).join('');
+      panel.classList.remove('hidden');
+    };
+    const elegir = (i) => { const x = lista[i]; if (!x) return; input.value = x.texto; cerrar(); if (onPick) onPick(x); if (onType) onType(); };
+    input.addEventListener('input', () => { sel = -1; pintar(); if (onType) onType(); });
+    input.addEventListener('focus', pintar);
+    input.addEventListener('blur', () => setTimeout(cerrar, 160));
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown') { e.preventDefault(); if (panel.classList.contains('hidden')) return pintar(); sel = Math.min(sel + 1, lista.length - 1); marcar(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(sel - 1, -1); marcar(); }
+      else if (e.key === 'Enter' && sel >= 0) { e.preventDefault(); elegir(sel); }
+      else if (e.key === 'Escape' && !panel.classList.contains('hidden')) { e.stopPropagation(); cerrar(); }
+    });
+    panel.addEventListener('mousedown', (e) => { const b = e.target.closest('[data-i]'); if (!b) return; e.preventDefault(); elegir(Number(b.dataset.i)); });
+  }
+
+  const itemRowHtml = (it, i) => `<div class="item-row" data-i="${i}">
+    <input class="it-d" type="text" maxlength="60" list="itemCat" autocomplete="off" placeholder="Producto o concepto" value="${esc(it.descripcion || '')}" aria-label="Ítem" />
+    <input class="it-q num" type="text" inputmode="numeric" value="${esc(it.cantidad || 1)}" aria-label="Cantidad" title="Cantidad" />
+    <input class="it-v num" type="text" inputmode="decimal" value="${esc(fmtMiles(it.valor))}" placeholder="0" aria-label="Valor del ítem" />
+    <button type="button" class="btn sm ghost it-x" aria-label="Quitar ítem" title="Quitar">✕</button>
+  </div>`;
+
   function deltaHtml(a, b, invert) {
     if (b === undefined || b === null) return '';
     if (!b && !a) return '<div class="delta">Sin cambios</div>';
@@ -267,11 +401,12 @@
     const c = centrosById()[m.centro] || {};
     const k = cuentasById()[m.cuenta] || {};
     const cuotas = Number(m.cuotas) > 1 ? ` · ${m.cuotas} cuotas` : '';
+    const nIt = itemsDe(m.id).length;
     return `<div class="row" data-mov="${esc(m.id)}">
       <div class="ico" style="background:${esc(c.color || '#272c37')}33">${esc(c.icono || '•')}</div>
       <div class="body"><div class="title">${esc(m.descripcion || c.nombre || 'Movimiento')}</div>
-        <div class="sub">${esc(c.nombre || 'Sin centro')} · ${esc(k.nombre || 'Sin cuenta')}${cuotas}</div></div>
-      <div class="num ${m.tipo === 'Ingreso' ? 'amt-in' : 'amt-out'}">${m.tipo === 'Ingreso' ? '+' : '−'}${money(m.monto)}</div>
+        <div class="sub">${esc(c.nombre || 'Sin centro')} · ${esc(k.nombre || 'Sin cuenta')}${cuotas}${nIt ? ` · 🧾 ${nIt} ítem(s)` : ''}</div></div>
+      <div class="num ${m.tipo === 'Ingreso' ? 'amt-in' : 'amt-out'}">${m.tipo === 'Ingreso' ? '+' : '−'}${money(m.monto)}${Number(m.montoDivisa) ? `<div class="small muted">${moneyUsd(m.montoDivisa)}</div>` : ''}</div>
     </div>`;
   }
 
@@ -358,8 +493,12 @@
     const ctas = cuentasActivas().filter((c) => c.tipo !== 'Crédito');
     if (!ctas.length) return '';
     return `<div class="card" style="margin-top:14px"><div class="card-head"><h2>Saldos en tus cuentas</h2><button class="btn sm ghost" id="homeTraslado">⇄ Traslado o retiro</button></div>
-      <div class="chips">${ctas.map((c) => { const v = C.saldoCuenta(c, st.data.movimientos); return `<span class="chip" style="cursor:default">${c.tipo === 'Efectivo' ? '💵' : '🏦'} ${esc(c.nombre)}: <b class="num" style="color:${v < 0 ? '#ff8a8a' : 'inherit'}">${money(v)}</b></span>`; }).join('')}
-      <span class="chip" style="cursor:default;border-color:var(--accent)">Total: <b class="num">${money(C.sum(ctas, (c) => C.saldoCuenta(c, st.data.movimientos)))}</b></span></div></div>`;
+      <div class="chips">${ctas.map((c) => {
+        const v = C.saldoCuenta(c, st.data.movimientos);
+        const usd = esUsdCuenta(c);
+        return `<span class="chip" style="cursor:default">${usd ? '🇺🇸' : c.tipo === 'Efectivo' ? '💵' : '🏦'} ${esc(c.nombre)}: <b class="num" style="color:${v < 0 ? '#ff8a8a' : 'inherit'}">${moneyCuenta(c, v)}</b>${usd ? ` <span class="muted">≈ ${money(C.aCop(c, v))}</span>` : ''}</span>`;
+      }).join('')}
+      <span class="chip" style="cursor:default;border-color:var(--accent)">Total: <b class="num">${money(C.sum(ctas, (c) => C.aCop(c, C.saldoCuenta(c, st.data.movimientos))))}</b></span></div></div>`;
   }
 
   function metaStatus(m) {
@@ -392,6 +531,7 @@
         <select id="fCentro" aria-label="Centro"><option value="">Todos los centros</option>${centros().map((c) => `<option value="${esc(c.id)}" ${f.centro === c.id ? 'selected' : ''}>${esc(c.icono)} ${esc(c.nombre)}</option>`).join('')}</select>
         <select id="fCuenta" aria-label="Cuenta"><option value="">Todas las cuentas</option>${st.data.cuentas.map((c) => `<option value="${esc(c.id)}" ${f.cuenta === c.id ? 'selected' : ''}>${esc(c.nombre)}</option>`).join('')}</select>
         <button class="btn sm" id="fCsv">⬇ CSV</button>
+        <button class="btn sm" id="fCsvIt">⬇ CSV desglose</button>
       </div>
       <div id="movSummary" class="muted small" style="margin-bottom:8px"></div>
       <div class="card"><div class="list" id="movList"></div></div>`;
@@ -420,16 +560,31 @@
     $('fCentro').addEventListener('change', (e) => { f.centro = e.target.value; draw(); });
     $('fCuenta').addEventListener('change', (e) => { f.cuenta = e.target.value; draw(); });
     $('fCsv').addEventListener('click', () => exportCsv(filtrarMovs()));
+    $('fCsvIt').addEventListener('click', () => exportItemsCsv(filtrarMovs()));
   }
 
   function exportCsv(list) {
-    const cols = ['fecha', 'tipo', 'centro', 'cuenta', 'monto', 'cuotas', 'descripcion', 'notas', 'cuentaDestino', 'canal'];
+    const cols = ['fecha', 'tipo', 'centro', 'cuenta', 'monto', 'cuotas', 'descripcion', 'notas', 'cuentaDestino', 'canal', 'montoDivisa', 'tasa'];
     const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const rows = list.map((m) => [m.fecha, m.tipo, (centrosById()[m.centro] || {}).nombre, (cuentasById()[m.cuenta] || {}).nombre, m.monto, m.cuotas, m.descripcion, m.notas, (cuentasById()[m.cuentaDestino] || {}).nombre, m.canal].map(q).join(';'));
-    const blob = new Blob(['﻿' + cols.join(';') + '\n' + rows.join('\n')], { type: 'text/csv;charset=utf-8' });
+    const rows = list.map((m) => [m.fecha, m.tipo, (centrosById()[m.centro] || {}).nombre, (cuentasById()[m.cuenta] || {}).nombre, m.monto, m.cuotas, m.descripcion, m.notas, (cuentasById()[m.cuentaDestino] || {}).nombre, m.canal, m.montoDivisa || '', m.tasa || ''].map(q).join(';'));
+    descargar(`movimientos-${C.today()}.csv`, '﻿' + cols.join(';') + '\n' + rows.join('\n'));
+  }
+
+  /** Exporta el desglose (ítems) de los movimientos filtrados. */
+  function exportItemsCsv(list) {
+    const ids = new Set(list.map((m) => m.id));
+    const rows = (st.data.items || []).filter((it) => ids.has(it.movId));
+    if (!rows.length) return toast('Los movimientos filtrados no tienen desglose');
+    const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const cols = ['fecha', 'tipo', 'centro', 'cuenta', 'item', 'cantidad', 'valor'];
+    const body = rows.map((it) => [it.fecha, it.tipo, (centrosById()[it.centro] || {}).nombre, (cuentasById()[it.cuenta] || {}).nombre, it.descripcion, it.cantidad, it.valor].map(q).join(';'));
+    descargar(`desglose-${C.today()}.csv`, '﻿' + cols.join(';') + '\n' + body.join('\n'));
+  }
+
+  function descargar(nombre, texto) {
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `movimientos-${C.today()}.csv`;
+    a.href = URL.createObjectURL(new Blob([texto], { type: 'text/csv;charset=utf-8' }));
+    a.download = nombre;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
@@ -481,6 +636,12 @@
     const promDiario = ev.tot.gastos / diasTrans;
     const canNav = st.ind.preset !== 'rango';
     const totGA = ev.tot.gastos + ev.tot.ahorro;
+    // Desglose de facturas: el detalle línea por línea de lo que se compró.
+    const itemsRango = C.inRange(st.data.items || [], r.desde, r.hasta);
+    const itGasto = C.porItem(itemsRango.filter((x) => x.tipo === 'Gasto'), { soloPositivos: true });
+    const itIngreso = C.porItem(itemsRango.filter((x) => x.tipo === 'Ingreso'), { soloPositivos: true });
+    const totIt = C.sum(itGasto, (x) => x.total);
+    const nDocs = Object.keys(itemsRango.reduce((a, x) => { a[x.movId] = 1; return a; }, {})).length;
 
     $('view').innerHTML = `
       <div class="chips" id="presetChips" style="margin-bottom:12px">${PRESETS.map(([k, l]) => `<button class="chip ${st.ind.preset === k ? 'on' : ''}" data-preset="${k}">${l}</button>`).join('')}</div>
@@ -517,6 +678,19 @@
         </table></div>
       </div>
 
+      <div class="card" style="margin-top:14px">
+        <div class="card-head"><h2>🧾 En qué exactamente se va el dinero</h2><span class="small muted">${itemsRango.length} ítem(s) de ${nDocs} documento(s)</span></div>
+        ${itGasto.length ? `<div class="table-wrap"><table>
+            <thead><tr><th>Concepto</th><th>Centro</th><th class="num">Veces</th><th class="num">Cant.</th><th class="num">Total</th><th class="num">% del desglose</th></tr></thead>
+            <tbody>${itGasto.slice(0, 25).map((x) => `<tr><td>${esc(x.nombre)}</td><td class="small muted">${esc(centroLabel(x.centro))}</td><td class="num">${x.veces}</td><td class="num">${fmtMiles(x.cantidad)}</td><td class="num">${money(x.total)}</td><td class="num">${totIt ? pct(x.total / totIt) : '—'}</td></tr>`).join('')}</tbody>
+          </table></div>
+          <h3 style="margin:16px 0 8px;font-size:.95rem">Lo que más te cuesta</h3><div id="chartItems"></div>`
+        : '<div class="empty">Todavía no hay desglose en este periodo. Escanea una factura con 📷 o escribe los ítems al registrar un movimiento: así sabrás en qué exactamente se te va el dinero.</div>'}
+        ${itIngreso.length ? `<h3 style="margin:18px 0 8px;font-size:.95rem">De dónde viene el dinero</h3>
+          <div class="table-wrap"><table><thead><tr><th>Concepto</th><th class="num">Veces</th><th class="num">Total</th></tr></thead>
+          <tbody>${itIngreso.slice(0, 15).map((x) => `<tr><td>${esc(x.nombre)}</td><td class="num">${x.veces}</td><td class="num">${money(x.total)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+      </div>
+
       <div class="grid g2" style="margin-top:14px">
         <div class="card"><h2>Egresos por centro</h2><div id="chartCentros"></div></div>
         <div class="card"><h2>Egresos por medio de pago</h2><div id="chartCuentas"></div></div>
@@ -538,6 +712,7 @@
       .map((c) => ({ label: `${c.icono || ''} ${c.nombre}`, value: c.gastos, color: S1, extra: totGA ? pct(c.gastos / totGA) : '' })), { fmt: money });
     CH.hbars($('chartCuentas'), C.porCuenta(ev.movs, st.data.cuentas).filter((c) => c.gastos > 0).sort((a, b) => b.gastos - a.gastos)
       .map((c) => ({ label: c.nombre, value: c.gastos, color: S1, extra: c.tipo })), { fmt: money });
+    if ($('chartItems')) CH.hbars($('chartItems'), itGasto.slice(0, 12).map((x) => ({ label: x.nombre, value: x.total, color: S2, extra: `${x.veces}×` })), { fmt: money });
 
     renderComparar();
 
@@ -666,12 +841,16 @@
         const comMes = C.sum(movMes.filter((m) => m.refId && m.cuenta === k.id), (m) => m.monto);
         const retiros = movMes.filter((m) => m.tipo === 'Transferencia' && m.cuenta === k.id && C.CANALES_RETIRO.indexOf(m.canal) >= 0).length;
         const saldo = C.saldoCuenta(k, st.data.movimientos);
-        return `<div class="card"><div class="card-head"><div><b>${esc(k.nombre)}</b><div class="small muted">${esc(k.tipo)}</div></div><button class="btn sm ghost" data-edit-cuenta="${esc(k.id)}">Editar</button></div>
-          <div class="k small muted">Saldo actual</div><div class="num" style="font-size:1.4rem;font-weight:700;color:${saldo < 0 ? '#ff8a8a' : 'inherit'}">${money(saldo)}</div>
-          <div class="facts"><div><div class="k">Ingresos del mes</div><b class="num">${money(C.sum(ms.filter((m) => m.tipo === 'Ingreso' && m.cuenta === k.id), (m) => m.monto))}</b></div>
-          <div><div class="k">Egresos del mes</div><b class="num">${money(C.sum(ms.filter((m) => m.tipo === 'Gasto' && m.cuenta === k.id), (m) => m.monto))}</b></div>
-          <div><div class="k">Traslados recibidos</div><b class="num">${money(C.sum(ms.filter((m) => m.tipo === 'Transferencia' && m.cuentaDestino === k.id), (m) => m.monto))}</b></div>
-          <div><div class="k">Traslados enviados</div><b class="num">${money(C.sum(ms.filter((m) => m.tipo === 'Transferencia' && m.cuenta === k.id), (m) => m.monto))}</b></div>
+        const enK = (arr) => moneyCuenta(k, C.sum(arr, (x) => C.montoEnCuenta(x, k)));
+        return `<div class="card"><div class="card-head"><div><b>${esc(k.nombre)}</b><div class="small muted">${esc(k.tipo)}${esUsdCuenta(k) ? ' · dólares' : ''}</div></div><button class="btn sm ghost" data-edit-cuenta="${esc(k.id)}">Editar</button></div>
+          <div class="k small muted">Saldo actual</div><div class="num" style="font-size:1.4rem;font-weight:700;color:${saldo < 0 ? '#ff8a8a' : 'inherit'}">${moneyCuenta(k, saldo)}</div>
+          ${esUsdCuenta(k) ? `<div class="fx-row"><span>≈ <b class="num">${tasaDe(k) ? money(C.aCop(k, saldo)) : '—'}</b></span>
+            <button class="btn sm" data-fx="${esc(k.id)}">🤖 Actualizar equivalente</button>
+            <span class="small muted">${tasaDe(k) ? `1 US$ = ${money(tasaDe(k))}${k.tasaFecha ? ' · ' + dateShort(k.tasaFecha) : ''}${k.tasaFuente ? ' · ' + esc(k.tasaFuente) : ''}` : 'Sin tasa de cambio todavía'}</span></div>` : ''}
+          <div class="facts"><div><div class="k">Ingresos del mes</div><b class="num">${enK(ms.filter((m) => m.tipo === 'Ingreso' && m.cuenta === k.id))}</b></div>
+          <div><div class="k">Egresos del mes</div><b class="num">${enK(ms.filter((m) => m.tipo === 'Gasto' && m.cuenta === k.id))}</b></div>
+          <div><div class="k">Traslados recibidos</div><b class="num">${enK(ms.filter((m) => m.tipo === 'Transferencia' && m.cuentaDestino === k.id))}</b></div>
+          <div><div class="k">Traslados enviados</div><b class="num">${enK(ms.filter((m) => m.tipo === 'Transferencia' && m.cuenta === k.id))}</b></div>
           ${k.tipo === 'Débito' ? `<div><div class="k">Retiros del mes</div><b>${retiros}${Number(k.retirosGratisMes) ? ` de ${k.retirosGratisMes} gratis` : ''}</b></div>
           <div><div class="k">Comisiones del mes</div><b class="num">${money(comMes)}</b></div>` : ''}</div>
           ${Number(k.saldoInicial) || ms.length ? '' : '<p class="small muted" style="margin:10px 0 0">Tip: pon el saldo inicial en Editar para ver tu saldo real.</p>'}</div>`;
@@ -680,6 +859,7 @@
     $('addCard').addEventListener('click', () => openCuentaForm());
     $('addTraslado').addEventListener('click', () => openMovModal(null, { tipo: 'Transferencia' }));
     $('view').querySelectorAll('[data-edit-cuenta]').forEach((b) => b.addEventListener('click', () => openCuentaForm(st.data.cuentas.find((c) => c.id === b.dataset.editCuenta))));
+    $('view').querySelectorAll('[data-fx]').forEach((b) => b.addEventListener('click', () => actualizarTasa(st.data.cuentas.find((c) => c.id === b.dataset.fx), b)));
   }
 
   // ================= Vista: Ahorro =================
@@ -720,15 +900,16 @@
     openModal({
       title: 'Registrar aporte',
       body: `<p style="margin:0">Meta: <b>${esc(meta.nombre)}</b></p>
-        <input class="amount-input num" id="apMonto" type="number" inputmode="decimal" min="0" step="any" value="${esc(meta.monto || '')}" aria-label="Valor" />
+        <input class="amount-input num" id="apMonto" type="text" inputmode="decimal" autocomplete="off" value="${esc(fmtMiles(meta.monto || ''))}" aria-label="Valor" />
         <div class="form-grid"><label class="f">Fecha<input type="date" id="apFecha" value="${C.today()}" /></label>
         <label class="f">Sale de<select id="apCuenta"><option value="">—</option>${cuentasActivas().map((c) => `<option value="${esc(c.id)}" ${c.id === meta.cuenta ? 'selected' : ''}>${esc(c.nombre)}</option>`).join('')}</select></label></div>
         <p class="small muted" style="margin:0">El próximo recordatorio pasará al ${dateLong(C.siguienteFechaMeta(meta))}.</p>`,
       foot: '<button class="btn" id="apCancel">Cancelar</button><button class="btn primary" id="apSave">Guardar aporte</button>',
       onMount: () => {
+        milesInput($('apMonto'));
         $('apCancel').addEventListener('click', closeModal);
         $('apSave').addEventListener('click', async (e) => {
-          const monto = Number($('apMonto').value);
+          const monto = numMonto($('apMonto').value);
           if (!(monto > 0)) return toast('Escribe un valor mayor a 0');
           e.target.disabled = true;
           try {
@@ -800,7 +981,7 @@
       if (p === 'granted') { localStorage.removeItem('fin_notif_day'); browserNotify(); }
     });
     $('dCsv').addEventListener('click', () => exportCsv(st.data.movimientos.slice().sort((a, b) => b.fecha.localeCompare(a.fecha))));
-    $('dReload').addEventListener('click', async () => { try { st.data = await api('bootstrap'); toast('Datos actualizados'); renderAjustes(); } catch (er) { toast('Error: ' + er.message); } });
+    $('dReload').addEventListener('click', async () => { try { st.data = normalizarData(await api('bootstrap')); toast('Datos actualizados'); renderAjustes(); } catch (er) { toast('Error: ' + er.message); } });
     $('dLogout').addEventListener('click', () => logout());
   }
 
@@ -830,7 +1011,20 @@
   async function deleteEntity(entity, id) {
     await api('delete', { entity, id });
     st.data[entity] = st.data[entity].filter((x) => x.id !== id);
+    if (entity === 'movimientos') st.data.items = (st.data.items || []).filter((x) => x.movId !== id); // el backend ya las borró en la hoja
   }
+
+  /** Reemplaza el desglose de un movimiento (una sola llamada al backend). */
+  async function guardarItems(mov, items) {
+    const limpios = (items || []).filter((it) => String(it.descripcion || '').trim() && Number(it.valor));
+    const previos = (st.data.items || []).filter((x) => x.movId === mov.id);
+    if (!limpios.length && !previos.length) return;
+    const base = { fecha: mov.fecha, tipo: mov.tipo, centro: mov.centro || '', cuenta: mov.cuenta || '' };
+    const res = await api('saveItems', { movId: mov.id, base, items: limpios });
+    st.data.items = (st.data.items || []).filter((x) => x.movId !== mov.id).concat(res.items || []);
+  }
+
+  const itemsDe = (movId) => (st.data.items || []).filter((x) => x.movId === movId);
 
   // ================= Modal genérico =================
   function openModal({ title, body, foot, onMount }) {
@@ -847,7 +1041,7 @@
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('modalRoot').innerHTML) closeModal(); });
 
   /** Formulario simple a partir de un esquema de campos. */
-  function entityForm({ title, entity, record, fields, canDelete, deleteMsg }) {
+  function entityForm({ title, entity, record, fields, canDelete, deleteMsg, onMount }) {
     const rec = { ...(record || {}) };
     const isNew = !rec.id;
     const fieldHtml = (f) => {
@@ -855,7 +1049,8 @@
       const cls = f.full ? 'full' : '';
       if (f.type === 'checkbox') return `<label class="check ${cls}" data-field="${f.k}"><input type="checkbox" name="${f.k}" ${truthy(v) ? 'checked' : ''}/> ${esc(f.label)}</label>`;
       if (f.type === 'select') return `<label class="f ${cls}" data-field="${f.k}">${esc(f.label)}<select name="${f.k}">${f.options.map((o) => { const [val, lab] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(val)}" ${String(v) === String(val) ? 'selected' : ''}>${esc(lab)}</option>`; }).join('')}</select></label>`;
-      return `<label class="f ${cls}" data-field="${f.k}">${esc(f.label)}<input name="${f.k}" type="${f.type || 'text'}" value="${esc(v)}" ${f.attrs || ''}/>${f.help ? `<span class="small muted">${esc(f.help)}</span>` : ''}</label>`;
+      if (f.type === 'money') return `<label class="f ${cls}" data-field="${f.k}">${esc(f.label)}<input name="${f.k}" type="text" inputmode="decimal" class="num" data-money="1" value="${esc(fmtMiles(v === '' ? '' : Number(v)))}" ${f.attrs || ''}/>${f.after || ''}${f.help ? `<span class="small muted">${esc(f.help)}</span>` : ''}</label>`;
+      return `<label class="f ${cls}" data-field="${f.k}">${esc(f.label)}<input name="${f.k}" type="${f.type || 'text'}" value="${esc(v)}" ${f.attrs || ''}/>${f.after || ''}${f.help ? `<span class="small muted">${esc(f.help)}</span>` : ''}</label>`;
     };
     openModal({
       title,
@@ -868,20 +1063,23 @@
           fields.forEach((f) => {
             const inp = form.elements[f.k];
             if (!inp) return;
-            out[f.k] = f.type === 'checkbox' ? inp.checked : f.type === 'number' ? Number(inp.value || 0) : inp.value.trim();
+            out[f.k] = f.type === 'checkbox' ? inp.checked : f.type === 'number' ? Number(inp.value || 0) : f.type === 'money' ? numMonto(inp.value) : inp.value.trim();
           });
           return out;
         };
         const vis = () => { const cur = read(); fields.forEach((f) => { if (f.showIf) form.querySelector(`[data-field="${f.k}"]`).classList.toggle('hidden', !f.showIf(cur)); }); };
         form.addEventListener('change', vis);
         vis();
+        form.querySelectorAll('[data-money]').forEach(milesInput);
+        const set = (k, v) => { const inp = form.elements[k]; if (!inp) return; const f = fields.find((x) => x.k === k); inp.value = f && f.type === 'money' ? fmtMiles(v) : v; vis(); };
+        if (onMount) onMount({ form, read, set, vis, rec });
         $('entCancel').addEventListener('click', closeModal);
         form.addEventListener('submit', (e) => { e.preventDefault(); $('entSave').click(); });
         $('entSave').addEventListener('click', async (e) => {
           const data = read();
           for (const f of fields) {
             if (!f.required || (f.showIf && !f.showIf(data))) continue;
-            if (data[f.k] === '' || data[f.k] == null || (f.type === 'number' && !(data[f.k] > 0))) return toast(`Completa: ${f.label}`);
+            if (data[f.k] === '' || data[f.k] == null || ((f.type === 'number' || f.type === 'money') && !(data[f.k] > 0))) return toast(`Completa: ${f.label}`);
           }
           e.target.disabled = true;
           try { await saveEntity(entity, data); closeModal(); toast('✓ Guardado'); render(); }
@@ -903,7 +1101,7 @@
       fields: [
         { k: 'nombre', label: 'Nombre', required: true, attrs: 'maxlength="40" placeholder="Ej. Mascotas"' },
         { k: 'icono', label: 'Icono (emoji)', attrs: 'maxlength="8" placeholder="🐶"' },
-        { k: 'topeMensual', label: 'Tope de gasto mensual', type: 'number', attrs: 'min="0" step="1000" inputmode="numeric"', help: '0 = sin tope' },
+        { k: 'topeMensual', label: 'Tope de gasto mensual', type: 'money', attrs: 'inputmode="numeric"', help: '0 = sin tope' },
         { k: 'color', label: 'Color', type: 'color' },
         { k: 'orden', label: 'Orden en la lista', type: 'number', attrs: 'min="0"' },
         { k: 'esAhorro', label: 'Es un centro de ahorro (no cuenta como gasto)', type: 'checkbox', full: true },
@@ -916,22 +1114,44 @@
     const credit = (r) => r.tipo === 'Crédito';
     const debit = (r) => r.tipo === 'Débito';
     entityForm({
-      title: k ? 'Editar cuenta o tarjeta' : 'Nueva cuenta o tarjeta', entity: 'cuentas', record: k || { tipo: 'Crédito', activa: true, color: '#338ced', diaCorte: 15, diaPago: 5 },
+      title: k ? 'Editar cuenta o tarjeta' : 'Nueva cuenta o tarjeta', entity: 'cuentas', record: k || { tipo: 'Crédito', activa: true, color: '#338ced', diaCorte: 15, diaPago: 5, moneda: 'COP' },
       canDelete: true, deleteMsg: '¿Eliminar esta cuenta? Los movimientos que la usan quedarán sin cuenta. También puedes desactivarla.',
+      onMount: ({ form, set, rec }) => {
+        const info = form.querySelector('#fxInfo');
+        const pintaInfo = (r) => { if (info) info.textContent = r.tasaCambio ? `${money(r.tasaCambio)}${r.tasaFecha ? ' · ' + dateShort(r.tasaFecha) : ''}${r.tasaFuente ? ' · ' + r.tasaFuente : ''}` : 'Sin consultar todavía'; };
+        pintaInfo(rec);
+        const btn = form.querySelector('#fxBtn');
+        if (btn) btn.addEventListener('click', async () => {
+          const t = btn.textContent;
+          btn.disabled = true; btn.textContent = 'Consultando…';
+          try {
+            const r = await api('fxRate', { moneda: 'USD' });
+            rec.tasaFecha = r.fecha || C.today();
+            rec.tasaFuente = r.fuente || '';
+            set('tasaCambio', r.tasa);
+            pintaInfo({ tasaCambio: r.tasa, tasaFecha: rec.tasaFecha, tasaFuente: rec.tasaFuente });
+            toast(`1 US$ = ${money(r.tasa)} · ${r.fuente || ''}`, 3500);
+          } catch (e) { toast('No se pudo consultar la tasa: ' + e.message, 4500); }
+          btn.disabled = false; btn.textContent = t;
+        });
+      },
       fields: [
         { k: 'nombre', label: 'Nombre', required: true, attrs: 'maxlength="40" placeholder="Ej. Bancolombia ahorros, Nequi, Visa 1234"' },
         { k: 'tipo', label: 'Tipo', type: 'select', options: ['Crédito', 'Débito', 'Efectivo'] },
-        { k: 'cupo', label: 'Cupo total', type: 'number', attrs: 'min="0" step="1000" inputmode="numeric"', showIf: credit, required: true },
+        { k: 'moneda', label: 'Moneda de la cuenta', type: 'select', options: [['COP', 'Pesos (COP)'], ['USD', 'Dólares (USD)']], showIf: (r) => !credit(r), help: 'Una cuenta en dólares lleva su saldo en US$ y muestra el equivalente en pesos.' },
+        { k: 'tasaCambio', label: 'Cuánto vale 1 US$ en pesos', type: 'money', showIf: (r) => !credit(r) && String(r.moneda || '').toUpperCase() === 'USD', full: true,
+          after: '<div class="fx-row"><button type="button" class="btn sm" id="fxBtn">🤖 Actualizar con IA</button><span class="small muted" id="fxInfo"></span></div>' },
+        { k: 'cupo', label: 'Cupo total', type: 'money', attrs: 'inputmode="numeric"', showIf: credit, required: true },
         { k: 'tasaEA', label: 'Tasa de interés (% E.A.)', type: 'number', attrs: 'min="0" step="0.01" inputmode="decimal"', showIf: credit, help: 'Ej. 28.5. Se convierte a tasa mensual.' },
         { k: 'diaCorte', label: 'Día de corte', type: 'number', attrs: 'min="1" max="31"', showIf: credit, required: true },
         { k: 'diaPago', label: 'Día límite de pago', type: 'number', attrs: 'min="1" max="31"', showIf: credit, required: true },
-        { k: 'cuotaManejo', label: 'Cuota de manejo mensual', type: 'number', attrs: 'min="0" step="100" inputmode="numeric"', showIf: credit },
-        { k: 'saldoInicial', label: 'Saldo inicial (lo que tienes hoy antes de registrar movimientos)', type: 'number', full: true, attrs: 'step="100" inputmode="numeric"', showIf: (r) => !credit(r) },
+        { k: 'cuotaManejo', label: 'Cuota de manejo mensual', type: 'money', attrs: 'inputmode="numeric"', showIf: credit },
+        { k: 'saldoInicial', label: 'Saldo inicial (lo que tienes hoy antes de registrar movimientos)', type: 'money', full: true, showIf: (r) => !credit(r), help: 'En la moneda de la cuenta: dólares si la elegiste en USD.' },
         { k: 'retirosGratisMes', label: 'Retiros gratis al mes', type: 'number', attrs: 'min="0" max="60"', showIf: debit, help: 'Según tu plan o cuenta.' },
-        { k: 'comCajero', label: 'Comisión por retiro en cajero', type: 'number', attrs: 'min="0" step="100" inputmode="numeric"', showIf: debit },
-        { k: 'comCorresponsal', label: 'Comisión por retiro en corresponsal', type: 'number', attrs: 'min="0" step="100" inputmode="numeric"', showIf: debit },
-        { k: 'comTransferencia', label: 'Comisión por transferir a otra cuenta', type: 'number', attrs: 'min="0" step="100" inputmode="numeric"', showIf: debit },
-        { k: 'comConsignacion', label: 'Comisión por consignar o recibir', type: 'number', attrs: 'min="0" step="100" inputmode="numeric"', showIf: debit, help: 'Se cobra a esta cuenta cuando le consignas.' },
+        { k: 'comCajero', label: 'Comisión por retiro en cajero', type: 'money', attrs: 'inputmode="numeric"', showIf: debit },
+        { k: 'comCorresponsal', label: 'Comisión por retiro en corresponsal', type: 'money', attrs: 'inputmode="numeric"', showIf: debit },
+        { k: 'comTransferencia', label: 'Comisión por transferir a otra cuenta', type: 'money', attrs: 'inputmode="numeric"', showIf: debit },
+        { k: 'comConsignacion', label: 'Comisión por consignar o recibir', type: 'money', attrs: 'inputmode="numeric"', showIf: debit, help: 'Se cobra a esta cuenta cuando le consignas.' },
         { k: 'color', label: 'Color', type: 'color' },
         { k: 'activa', label: 'Activa', type: 'checkbox', full: true, def: true },
       ],
@@ -946,15 +1166,31 @@
       canDelete: true, deleteMsg: '¿Eliminar esta meta? Los aportes ya registrados se conservan como movimientos.',
       fields: [
         { k: 'nombre', label: 'Nombre de la meta', required: true, full: true, attrs: 'maxlength="60" placeholder="Ej. Fondo de emergencia"' },
-        { k: 'monto', label: 'Valor de cada aporte', type: 'number', required: true, attrs: 'min="0" step="1000" inputmode="numeric"' },
+        { k: 'monto', label: 'Valor de cada aporte', type: 'money', required: true, attrs: 'inputmode="numeric"' },
         { k: 'frecuenciaDias', label: 'Frecuencia', type: 'select', options: [[7, 'Semanal'], [15, 'Quincenal'], [30, 'Mensual'], [60, 'Cada 2 meses'], [90, 'Trimestral']] },
         { k: 'proximaFecha', label: 'Próximo aporte (recordatorio)', type: 'date', required: true },
-        { k: 'objetivo', label: 'Meta total (opcional)', type: 'number', attrs: 'min="0" step="1000" inputmode="numeric"' },
+        { k: 'objetivo', label: 'Meta total (opcional)', type: 'money', attrs: 'inputmode="numeric"' },
         { k: 'centro', label: 'Centro de costo', type: 'select', options: centros().map((c) => [c.id, `${c.icono} ${c.nombre}`]) },
         { k: 'cuenta', label: 'Sale de', type: 'select', options: [['', '—'], ...cuentasActivas().map((c) => [c.id, c.nombre])] },
         { k: 'activa', label: 'Activa (recordarme)', type: 'checkbox', full: true, def: true },
       ],
     });
+  }
+
+  /** Consulta la tasa del dólar (TRM, mercado o IA) y la guarda en la cuenta. */
+  async function actualizarTasa(cuenta, btn) {
+    if (!cuenta) return;
+    const txt = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = 'Consultando…'; }
+    try {
+      const r = await api('fxRate', { moneda: cuenta.moneda || 'USD' });
+      await saveEntity('cuentas', { ...cuenta, tasaCambio: r.tasa, tasaFecha: r.fecha || C.today(), tasaFuente: r.fuente || '' });
+      toast(`1 US$ = ${money(r.tasa)} · ${r.fuente || 'actualizado'}`, 3500);
+      render();
+    } catch (e) {
+      toast('No se pudo actualizar la tasa: ' + e.message, 4500);
+      if (btn) { btn.disabled = false; btn.textContent = txt; }
+    }
   }
 
   /** Centro "Comisiones bancarias" (lo crea si no existe). */
@@ -979,16 +1215,18 @@
     const scanItems = scan && Array.isArray(scan.items) ? scan.items : null;
     const conf = scan ? (scan.confianza === 'alta' ? 'bien' : scan.confianza === 'baja' ? 'critico' : 'alerta') : '';
     const cuentasOpts = cuentasActivas().concat(st.data.cuentas.filter((c) => c.id === m.cuenta && c.activa === false));
+    // El monto se escribe en la moneda de la cuenta; el libro siempre guarda pesos en "monto".
+    const montoBase = Number(m.montoDivisa) > 0 ? Number(m.montoDivisa) : m.monto;
+    const montoVista = montoBase === '' || montoBase == null ? '' : fmtMiles(Number(montoBase), Number(m.montoDivisa) > 0 ? 2 : 0);
 
     const body = `
       ${isNew && !scan ? `<button class="btn" id="scanBtn" type="button" ${m.tipo === 'Transferencia' ? 'style="display:none"' : ''}>📷 Escanear factura o recibo de nómina</button>` : ''}
       ${scan ? `<div class="preview-box"><div class="card-head" style="margin-bottom:6px"><b>Datos leídos de la imagen</b>${status(conf, 'Confianza ' + (scan.confianza || 'media'))}</div>
         <div class="small muted">Revisa y corrige antes de guardar.${scan.notas ? ' ' + esc(scan.notas) : ''}</div>
-        ${scanItems && scanItems.length ? `<div class="scan-items" id="scanItems" style="margin-top:8px">${scanItems.map((it, i) => `<label class="check"><input type="checkbox" data-item="${i}" checked/><span>${esc(it.descripcion)}${it.cantidad > 1 ? ` ×${it.cantidad}` : ''}</span><span class="num">${money(it.valor)}</span></label>`).join('')}</div>
-          <div class="btn-row" style="margin-top:8px"><button type="button" class="btn sm" id="useItems">Usar suma de ítems marcados</button><button type="button" class="btn sm" id="useTotal">Usar total (${money(scan.total)})</button></div>` : ''}
+        <div class="btn-row" style="margin-top:8px"><button type="button" class="btn sm" id="useTotal">Usar total (${money(scan.total)})</button><button type="button" class="btn sm" id="useItems">Usar suma del desglose</button></div>
       </div>` : ''}
       <div class="seg" id="tipoSeg"><button type="button" data-t="Gasto" class="gasto ${m.tipo === 'Gasto' ? 'on' : ''}">− Egreso</button><button type="button" data-t="Ingreso" class="ingreso ${m.tipo === 'Ingreso' ? 'on' : ''}">＋ Ingreso</button><button type="button" data-t="Transferencia" class="traslado ${m.tipo === 'Transferencia' ? 'on' : ''}">⇄ Traslado</button></div>
-      <input class="amount-input num" id="mMonto" type="number" inputmode="decimal" min="0" step="any" placeholder="$ 0" value="${esc(m.monto)}" aria-label="Monto" />
+      <input class="amount-input num" id="mMonto" type="text" inputmode="decimal" autocomplete="off" placeholder="$ 0" value="${esc(montoVista)}" aria-label="Monto" />
       <div class="small muted" id="mMontoFmt" style="text-align:center;margin-top:-8px"></div>
       <div id="secCentro"><div class="small muted" style="margin-bottom:6px">Centro de costo</div><div class="centro-grid" id="centroGrid">${centrosActivos().map((c) => `<button type="button" class="centro-opt ${m.centro === c.id ? 'on' : ''}" data-c="${esc(c.id)}"><span class="ico">${esc(c.icono || '•')}</span>${esc(c.nombre)}</button>`).join('')}</div></div>
       <div class="form-grid">
@@ -1000,8 +1238,20 @@
         <div class="small muted full tr-only" id="tMotivo"></div>
         <label class="f nr-only">Medio de pago<select id="mCuenta"><option value="">—</option>${cuentasOpts.map((c) => `<option value="${esc(c.id)}" ${m.cuenta === c.id ? 'selected' : ''}>${c.tipo === 'Crédito' ? '💳' : c.tipo === 'Débito' ? '🏦' : '💵'} ${esc(c.nombre)}</option>`).join('')}</select></label>
         <label class="f nr-only" id="cuotasWrap">Número de cuotas<input type="number" id="mCuotas" min="1" max="72" value="${esc(m.cuotas || 1)}" inputmode="numeric" /></label>
-        <label class="f full">Descripción<input type="text" id="mDesc" maxlength="120" value="${esc(m.descripcion)}" placeholder="Ej. Mercado del mes" /></label>
+        <div class="f full ac-wrap">
+          <label for="mDesc">Descripción</label>
+          <input type="text" id="mDesc" maxlength="120" autocomplete="off" value="${esc(m.descripcion)}" placeholder="Ej. Mercado del mes" />
+          <div class="ac-list hidden" id="mDescAc"></div>
+          <div class="small muted" id="mDescHint"></div>
+        </div>
         <label class="f full">Notas<input type="text" id="mNotas" maxlength="200" value="${esc(m.notas)}" placeholder="Opcional" /></label>
+      </div>
+      <div class="preview-box nr-only" id="secItems">
+        <div class="card-head" style="margin:0 0 8px"><b id="secItemsT">Desglose del ${m.tipo === 'Ingreso' ? 'ingreso' : 'gasto'}</b>
+          <span class="btn-row"><button type="button" class="btn sm" id="itemAdd">＋ Ítem</button><button type="button" class="btn sm" id="itemSum">Usar suma</button></span></div>
+        <div class="item-rows" id="itemRows"></div>
+        <div class="small muted" id="itemResumen" style="margin-top:8px"></div>
+        <datalist id="itemCat">${nombresItems().map((n) => `<option value="${esc(n)}"></option>`).join('')}</datalist>
       </div>
       <div class="preview-box hidden" id="cuotaPreview"></div>`;
 
@@ -1025,31 +1275,56 @@
           const ot = (cuentasById()[$('tOrigen').value] || {}).tipo, dt = (cuentasById()[$('tDestino').value] || {}).tipo;
           $('tCanal').value = dt === 'Crédito' ? 'Pago de tarjeta' : ot === 'Débito' && dt === 'Efectivo' ? 'Cajero' : ot === 'Efectivo' && dt === 'Débito' ? 'Consignación' : 'Transferencia';
         };
+        const marcarCentro = () => $('centroGrid').querySelectorAll('.centro-opt').forEach((x) => x.classList.toggle('on', x.dataset.c === m.centro));
+        /** Cuenta que define la moneda del monto escrito (dólares o pesos). */
+        const cuentaMoneda = () => {
+          if (m.tipo !== 'Transferencia') return cuentasById()[$('mCuenta').value];
+          const o = cuentasById()[$('tOrigen').value], d = cuentasById()[$('tDestino').value];
+          return esUsdCuenta(o) ? o : esUsdCuenta(d) ? d : o;
+        };
+        /** El libro se guarda en pesos; de una cuenta en dólares se guarda además el valor original. */
+        const montos = () => {
+          const k = cuentaMoneda() || {};
+          const v = numMonto($('mMonto').value);
+          if (!esUsdCuenta(k)) return { monto: Math.round(v * 100) / 100, montoDivisa: '', tasa: '', usd: false, cuenta: k };
+          const t = tasaDe(k);
+          return { monto: Math.round(v * t), montoDivisa: v, tasa: t, usd: true, cuenta: k };
+        };
         let feeInfo = { valor: 0, pagaCuenta: '' };
         const updTraslado = () => {
           const t = { id: m.id, fecha: $('mFecha').value, cuenta: $('tOrigen').value, cuentaDestino: $('tDestino').value, canal: $('tCanal').value };
           feeInfo = C.comisionTraslado(t, cuentasById(), st.data.movimientos);
-          if (!$('tComision').dataset.manual) $('tComision').value = feeInfo.valor || '';
+          if (!$('tComision').dataset.manual) $('tComision').value = feeInfo.valor ? fmtMiles(feeInfo.valor) : '';
           const o = cuentasById()[t.cuenta];
           const saldo = o ? C.saldoCuenta(o, st.data.movimientos.filter((x) => x.id !== m.id && !(feeMov && x.id === feeMov.id))) : 0;
-          const monto = Number($('mMonto').value) || 0;
-          const fee = Number($('tComision').value) || 0;
+          const monto = numMonto($('mMonto').value); // en la moneda de la cuenta de origen
+          const fee = numMonto($('tComision').value); // la comisión del banco siempre va en pesos
           const pagaOrigen = !feeInfo.pagaCuenta || feeInfo.pagaCuenta === t.cuenta;
-          $('tMotivo').innerHTML = `${esc(feeInfo.motivo || 'Sin comisión.')}<br>Saldo disponible en ${esc(o ? o.nombre : '')}: <b class="num">${money(saldo)}</b>` +
-            (monto && saldo < monto + (pagaOrigen ? fee : 0) ? ` ${status('alerta', 'Saldo insuficiente')}` : '');
+          $('tMotivo').innerHTML = `${esc(feeInfo.motivo || 'Sin comisión.')}<br>Saldo disponible en ${esc(o ? o.nombre : '')}: <b class="num">${moneyCuenta(o, saldo)}</b>` +
+            (monto && saldo < monto + (pagaOrigen && !esUsdCuenta(o) ? fee : 0) ? ` ${status('alerta', 'Saldo insuficiente')}` : '');
         };
-        const cur = () => ({ ...m, fecha: $('mFecha').value, cuenta: $('mCuenta').value, monto: Number($('mMonto').value), cuotas: Math.max(1, parseInt($('mCuotas').value, 10) || 1), descripcion: $('mDesc').value.trim(), notas: $('mNotas').value.trim() });
+        const cur = () => {
+          const x = montos();
+          return { ...m, fecha: $('mFecha').value, cuenta: $('mCuenta').value, monto: x.monto, montoDivisa: x.montoDivisa, tasa: x.tasa,
+            cuotas: Math.max(1, parseInt($('mCuotas').value, 10) || 1), descripcion: $('mDesc').value.trim(), notas: $('mNotas').value.trim() };
+        };
         const updPreview = () => {
           const k = cuentasById()[$('mCuenta').value];
           const tr = m.tipo === 'Transferencia';
           $('modalRoot').querySelectorAll('.tr-only').forEach((x) => x.classList.toggle('hidden', !tr));
           $('modalRoot').querySelectorAll('.nr-only').forEach((x) => x.classList.toggle('hidden', tr));
           $('secCentro').classList.toggle('hidden', tr);
+          $('secItemsT').textContent = `Desglose del ${m.tipo === 'Ingreso' ? 'ingreso' : 'gasto'}`;
           const isCredit = !!(k && k.tipo === 'Crédito' && m.tipo === 'Gasto');
           $('cuotasWrap').classList.toggle('hidden', !isCredit);
           const box = $('cuotaPreview');
           const c = cur();
-          $('mMontoFmt').textContent = c.monto > 0 ? money(c.monto) : '';
+          const x = montos();
+          if (x.usd) {
+            $('mMontoFmt').innerHTML = x.montoDivisa > 0
+              ? `${moneyUsd(x.montoDivisa)} ${x.tasa ? `≈ <b class="num">${money(x.monto)}</b> <span class="muted">(1 US$ = ${money(x.tasa)})</span>` : '<b style="color:#ffd166">· falta la tasa de cambio de esta cuenta</b>'}`
+              : `<span class="muted">Escribe el valor en dólares de ${esc(x.cuenta.nombre || '')}</span>`;
+          } else $('mMontoFmt').textContent = c.monto > 0 ? money(c.monto) : '';
           if (tr) { box.classList.add('hidden'); updTraslado(); return; }
           if (!isCredit || !(c.monto > 0) || !c.fecha) { box.classList.add('hidden'); return; }
           const plan = C.planCuotas({ ...c, id: 'x' }, k);
@@ -1072,8 +1347,10 @@
         $('centroGrid').addEventListener('click', (e) => {
           const b = e.target.closest('[data-c]'); if (!b) return;
           m.centro = b.dataset.c;
-          $('centroGrid').querySelectorAll('.centro-opt').forEach((x) => x.classList.toggle('on', x === b));
+          marcarCentro();
         });
+        milesInput($('mMonto'));
+        milesInput($('tComision'));
         ['mMonto', 'mFecha', 'mCuenta', 'mCuotas'].forEach((id) => $(id).addEventListener('input', updPreview));
         fillDestino();
         if (!m.canal) guessCanal();
@@ -1084,29 +1361,82 @@
         updPreview();
         if (isNew && !scan && window.matchMedia('(pointer:fine)').matches) setTimeout(() => $('mMonto').focus(), 50);
 
+        // ---- Desglose: de dónde salen los indicadores de "en qué exactamente" ----
+        const leerItems = () => Array.from($('itemRows').querySelectorAll('.item-row')).map((r) => ({
+          descripcion: r.querySelector('.it-d').value.trim(),
+          cantidad: Math.max(1, parseInt(r.querySelector('.it-q').value, 10) || 1),
+          valor: numMonto(r.querySelector('.it-v').value),
+        }));
+        const sumaItems = () => C.sum(leerItems(), (it) => it.valor);
+        const updItems = () => {
+          const list = leerItems().filter((it) => it.descripcion || it.valor);
+          $('itemResumen').innerHTML = list.length
+            ? `${list.length} ítem(s) · suma <b class="num">${money(sumaItems())}</b>`
+            : 'Sin desglose. Escanea la factura o agrega los ítems a mano para saber en qué exactamente se te va el dinero.';
+        };
+        const pintarItems = (list, foco) => {
+          $('itemRows').innerHTML = list.map(itemRowHtml).join('');
+          $('itemRows').querySelectorAll('.it-v').forEach(milesInput);
+          updItems();
+          if (foco && $('itemRows').lastElementChild) $('itemRows').lastElementChild.querySelector('.it-d').focus();
+        };
+        const normIt = (it) => ({ descripcion: it.descripcion, cantidad: Number(it.cantidad) || 1, valor: Number(it.valor) || 0 });
+        pintarItems((scanItems && scanItems.length ? scanItems : itemsDe(m.id)).map(normIt));
+        $('itemAdd').addEventListener('click', () => pintarItems(leerItems().concat([{ descripcion: '', cantidad: 1, valor: '' }]), true));
+        $('itemRows').addEventListener('click', (e) => {
+          const b = e.target.closest('.it-x'); if (!b) return;
+          const i = Number(b.closest('.item-row').dataset.i);
+          pintarItems(leerItems().filter((_, k) => k !== i));
+        });
+        $('itemRows').addEventListener('input', updItems);
+        $('itemSum').addEventListener('click', () => {
+          const t = sumaItems();
+          if (!t) return toast('Agrega ítems con valor en el desglose');
+          $('mMonto').value = fmtMiles(Math.round(t * 100) / 100);
+          updPreview();
+        });
+
+        // ---- Autocompletado de la descripción ----
+        const sugerencias = () => {
+          const cen = centrosById();
+          return descripcionesUsadas()
+            .sort((a, b) => (a.tipo === m.tipo ? 0 : 1) - (b.tipo === m.tipo ? 0 : 1) || b.n - a.n || b.ultima.localeCompare(a.ultima))
+            .map((x) => ({ ...x, hint: `${x.n}×${cen[x.centro] ? ' · ' + (cen[x.centro].icono || '') + ' ' + cen[x.centro].nombre : ''}` }));
+        };
+        const hintDesc = () => {
+          const t = $('mDesc').value.trim();
+          const y = t && descripcionesUsadas().find((x) => x.clave === C.normTxt(t));
+          $('mDescHint').textContent = !t ? '' : y ? `Ya la usaste ${y.n} vez(ces); la última el ${dateShort(y.ultima)}.` : 'Nueva: se guardará y quedará disponible para la próxima vez.';
+        };
+        autocomplete($('mDesc'), $('mDescAc'), sugerencias, (x) => {
+          if (m.tipo !== 'Transferencia') {
+            if (!m.centro && x.centro && centrosById()[x.centro]) { m.centro = x.centro; marcarCentro(); }
+            if (!$('mCuenta').value && x.cuenta && cuentasActivas().some((c) => c.id === x.cuenta)) $('mCuenta').value = x.cuenta;
+          }
+          updPreview();
+        }, hintDesc);
+        hintDesc();
+
         if ($('scanBtn')) $('scanBtn').addEventListener('click', () => {
           if (!ia.configurada) return toast('Configura AI_PROVIDER y la clave en Apps Script (ver README).', 4500);
           $('scanInput').value = '';
           $('scanInput').click();
         });
-        if (scanItems && $('useItems')) {
-          $('useItems').addEventListener('click', () => {
-            const total = C.sum(scanItems.filter((_, i) => $('scanItems').querySelector(`[data-item="${i}"]`).checked), (it) => Number(it.valor) || 0);
-            $('mMonto').value = Math.round(total * 100) / 100; updPreview();
-          });
-          $('useTotal').addEventListener('click', () => { $('mMonto').value = scan.total; updPreview(); });
-        }
+        if ($('useTotal')) $('useTotal').addEventListener('click', () => { $('mMonto').value = fmtMiles(scan.total); updPreview(); });
+        if ($('useItems')) $('useItems').addEventListener('click', () => $('itemSum').click());
 
         const saveTraslado = async (again) => {
-          const monto = Number($('mMonto').value);
-          if (!(monto > 0)) return toast('Escribe un monto mayor a 0');
+          const x = montos();
+          const monto = x.monto;
+          if (!(numMonto($('mMonto').value) > 0)) return toast('Escribe un monto mayor a 0');
           const o = cuentasById()[$('tOrigen').value], d = cuentasById()[$('tDestino').value];
           if (!o || !d) return toast('Elige la cuenta de origen y la de destino');
+          if (x.usd && !(x.tasa > 0)) return toast(`Define la tasa de cambio de ${x.cuenta.nombre} en Tarjetas → Editar.`, 4500);
           const canal = $('tCanal').value;
           const fecha = $('mFecha').value || C.today();
-          const t = { ...m, tipo: 'Transferencia', fecha, monto, cuenta: o.id, cuentaDestino: d.id, canal, centro: '', cuotas: 1, metaId: '',
+          const t = { ...m, tipo: 'Transferencia', fecha, monto, montoDivisa: x.montoDivisa, tasa: x.tasa, cuenta: o.id, cuentaDestino: d.id, canal, centro: '', cuotas: 1, metaId: '',
             descripcion: $('mDesc').value.trim() || trasladoTitulo({ canal, cuentaDestino: d.id }), notas: $('mNotas').value.trim() };
-          const fee = Math.max(0, Number($('tComision').value) || 0);
+          const fee = Math.max(0, numMonto($('tComision').value));
           const btns = $('modalRoot').querySelectorAll('.modal-foot .btn');
           btns.forEach((b) => (b.disabled = true));
           try {
@@ -1114,7 +1444,7 @@
             const prevFee = st.data.movimientos.find((x) => x.refId === saved.id);
             if (fee > 0) {
               const centroCom = await centroComisiones();
-              await saveEntity('movimientos', { ...(prevFee || {}), tipo: 'Gasto', fecha, centro: centroCom, cuenta: feeInfo.pagaCuenta || o.id, monto: fee, cuotas: 1,
+              await saveEntity('movimientos', { ...(prevFee || {}), tipo: 'Gasto', fecha, centro: centroCom, cuenta: feeInfo.pagaCuenta || o.id, monto: fee, montoDivisa: '', tasa: '', cuotas: 1,
                 descripcion: `Comisión ${canal.toLowerCase()} · ${o.nombre} → ${d.nombre}`, notas: '', metaId: '', refId: saved.id });
             } else if (prevFee) await deleteEntity('movimientos', prevFee.id);
             toast(fee > 0 ? `✓ Traslado guardado (+ comisión ${money(fee)})` : '✓ Traslado guardado');
@@ -1125,15 +1455,22 @@
         const save = async (again) => {
           if (m.tipo === 'Transferencia') return saveTraslado(again);
           const c = cur();
+          const x = montos();
+          if (x.usd && !(x.tasa > 0)) return toast(`Define la tasa de cambio de ${x.cuenta.nombre} en Tarjetas → Editar.`, 4500);
           if (!(c.monto > 0)) return toast('Escribe un monto mayor a 0');
           if (!c.centro) return toast('Elige un centro de costo');
           if (!c.fecha) return toast('Elige una fecha');
+          const items = leerItems().filter((it) => it.descripcion && it.valor);
+          const sumIt = C.sum(items, (it) => it.valor);
+          if (items.length && Math.abs(sumIt - (x.usd ? x.montoDivisa : c.monto)) > Math.max(1, c.monto * 0.02) &&
+            !confirm(`El desglose suma ${money(sumIt)} y el movimiento es de ${money(x.usd ? x.montoDivisa : c.monto)}. ¿Guardar así?`)) return;
           const k = cuentasById()[c.cuenta];
           if (!(k && k.tipo === 'Crédito' && c.tipo === 'Gasto')) c.cuotas = 1;
           const btns = $('modalRoot').querySelectorAll('.modal-foot .btn');
           btns.forEach((b) => (b.disabled = true));
           try {
-            await saveEntity('movimientos', c);
+            const saved = await saveEntity('movimientos', c);
+            await guardarItems(saved, items);
             if (c.cuenta) localStorage.setItem('fin_ultima_cuenta', c.cuenta);
             toast(c.tipo === 'Ingreso' ? '✓ Ingreso guardado' : '✓ Egreso guardado');
             closeModal(); render();
