@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Recetario">
+  <rect width="64" height="64" rx="14" fill="#171a21"/>
+  <!-- vapor -->
+  <g fill="none" stroke="#e76624" stroke-width="2.6" stroke-linecap="round" opacity=".85">
+    <path d="M24 20c-2.4-2.2-2.4-4.6 0-6.8"/>
+    <path d="M32 18.4c-2.8-2.6-2.8-5.6 0-8.2"/>
+    <path d="M40 20c-2.4-2.2-2.4-4.6 0-6.8"/>
+  </g>
+  <!-- olla -->
+  <path d="M12 28h40v8c0 9.4-7.6 17-17 17h-6c-9.4 0-17-7.6-17-17v-8z" fill="#e76624"/>
+  <rect x="9" y="25" width="46" height="5.5" rx="2.75" fill="#f08a52"/>
+  <!-- asas -->
+  <g fill="none" stroke="#f08a52" stroke-width="4" stroke-linecap="round">
+    <path d="M12 34H7.5"/>
+    <path d="M52 34h4.5"/>
+  </g>
+  <!-- cuchara -->
+  <path d="M34 36.5c0 2.5-1.8 4.5-4 4.5s-4-2-4-4.5 1.8-4.5 4-4.5 4 2 4 4.5z" fill="#ffd9c4" opacity=".9"/>
+</svg>

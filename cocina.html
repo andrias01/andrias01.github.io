@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="theme-color" content="#0f1115" />
+  <title>Recetario de la semana</title>
+  <link rel="icon" href="img/cocina.svg" type="image/svg+xml" />
+  <link rel="icon" href="img/favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="apple-touch-icon" href="img/apple-touch-icon.png" />
+  <link rel="manifest" href="cocina.webmanifest" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Recetario" />
+  <link rel="stylesheet" href="css/fin.css" />
+  <link rel="stylesheet" href="css/cocina.css" />
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+</head>
+<body>
+  <!-- Login -->
+  <div id="loginView" class="login">
+    <div class="logo"><img src="img/cocina.svg" alt="" width="76" height="76" /></div>
+    <h1>Recetario de la semana</h1>
+    <p class="muted">Qué se cocina cada día y qué hay que mercar. Entra con una cuenta de Google autorizada.</p>
+    <div id="googleBtn"></div>
+    <p id="loginError" class="error"></p>
+    <p class="small muted"><a href="index.html">← Volver al portafolio</a></p>
+  </div>
+
+  <!-- App -->
+  <div id="appView" class="shell hidden">
+    <aside class="side">
+      <a class="brand" href="index.html">🍲 Recetario</a>
+      <nav id="sideNav"></nav>
+      <div class="spacer"></div>
+      <button class="navbtn" id="logoutSide"><span class="ico">↩</span>Salir</button>
+    </aside>
+    <div class="main">
+      <header class="topbar">
+        <h1 id="viewTitle">Semana</h1>
+        <span class="sync" id="syncStatus"></span>
+        <img class="avatar hidden" id="userAvatar" alt="" referrerpolicy="no-referrer" />
+        <button class="btn sm logout-top" id="logoutTop" title="Cerrar sesión" aria-label="Cerrar sesión"><span aria-hidden="true">↩</span><span class="logout-txt">Salir</span></button>
+      </header>
+      <main class="content" id="view"></main>
+    </div>
+    <nav class="bottomnav" id="bottomNav"></nav>
+    <button class="fab" id="fab" title="Acción rápida" aria-label="Acción rápida">＋</button>
+  </div>
+
+  <div id="modalRoot"></div>
+
+  <script src="js/config.js"></script>
+  <script src="js/menu-calc.js"></script>
+  <script src="js/recetario.js"></script>
+  <script src="js/cocina.js"></script>
+</body>
+</html>
