@@ -1,12 +1,14 @@
 /**
- * Backend de Finanzas Personales v2 (Google Apps Script + Google Sheets)
+ * Backend de Finanzas Personales v2 + Recetario (Google Apps Script + Google Sheets)
  *
  * Archivos del proyecto de Apps Script:
  *   Code.gs     -> este archivo
  *   FinCalc.gs  -> copia exacta de js/fin-calc.js (los mismos cálculos de la web, para los recordatorios)
+ *   Cocina.gs   -> hojas y acciones del recetario semanal (opcional: si no está, finanzas funciona igual)
  *
  * Propiedades del script (Configuración del proyecto > Propiedades del script):
- *   OWNER_EMAIL        tu correo de Google (el único que puede entrar)
+ *   OWNER_EMAIL        tu correo de Google (el único que entra a Finanzas)
+ *   COCINA_EMAILS      otros correos que pueden entrar al Recetario, separados por coma (opcional)
  *   CLIENT_ID          ID de cliente OAuth web (…apps.googleusercontent.com)
  *   AI_PROVIDER        'openai' (por defecto), 'gemini' o 'claude' (para leer facturas con foto)
  *   OPENAI_API_KEY     si usas OpenAI
@@ -16,7 +18,8 @@
  *   GEMINI_MODEL       opcional, por defecto 'gemini-flash-latest'
  *   CLAUDE_MODEL       opcional, por defecto 'claude-haiku-5-5'
  *
- * Hojas: Movimientos, CentrosCosto, Cuentas, MetasAhorro, MovItems (desglose de facturas) y Config.
+ * Hojas de finanzas: Movimientos, CentrosCosto, Cuentas, MetasAhorro, MovItems (desglose de facturas) y Config.
+ * Hojas del recetario (las crea Cocina.gs): Recetas, RecetaIng, Menu, Despensa, Mercado y CocinaConfig.
  * Vuelve a ejecutar setup() después de actualizar este archivo: crea las hojas y columnas nuevas.
  */
 
@@ -30,9 +33,10 @@ const ENTITIES = {
 const NUMERIC = ['monto', 'cuotas', 'topeMensual', 'orden', 'cupo', 'diaCorte', 'diaPago', 'tasaEA', 'cuotaManejo', 'frecuenciaDias', 'objetivo', 'saldoInicial', 'comCajero', 'comCorresponsal', 'comTransferencia', 'comConsignacion', 'retirosGratisMes', 'montoDivisa', 'tasa', 'tasaCambio', 'cantidad', 'valor'];
 const BOOLEAN = ['esAhorro', 'activo', 'activa'];
 const DATES = ['fecha', 'proximaFecha', 'tasaFecha'];
+const LONGTEXT = []; // columnas que admiten textos largos (Cocina.gs agrega "pasos" y "tips")
 const MAX_ITEMS = 200; // maximo de items de desglose por movimiento
 // Súbela cada vez que cambien ENTITIES: la siguiente petición crea hojas y columnas que falten.
-const SCHEMA_VERSION = '3';
+const SCHEMA_VERSION = '4';
 const CONFIG_SHEET = 'Config';
 const DEFAULT_CONFIG = { moneda: 'COP', locale: 'es-CO', limiteUso: 30, diasAviso: 3, emailAlertas: true };
 
@@ -45,8 +49,24 @@ const DEFAULT_CENTROS = [
 
 // ================= Instalación =================
 
+/**
+ * Suma al esquema las entidades del recetario (Cocina.gs). Se llama en cada petición:
+ * así no importa en qué orden Apps Script evalúe los archivos del proyecto.
+ * Si Cocina.gs no existe, finanzas sigue funcionando igual.
+ */
+function registrarCocina_() {
+  if (typeof COCINA_ENTITIES === 'undefined' || ENTITIES.recetas) return;
+  Object.keys(COCINA_ENTITIES).forEach((k) => { ENTITIES[k] = COCINA_ENTITIES[k]; });
+  const push = (arr, xs) => xs.forEach((x) => { if (arr.indexOf(x) < 0) arr.push(x); });
+  push(NUMERIC, COCINA_NUMERIC);
+  push(BOOLEAN, COCINA_BOOLEAN);
+  push(DATES, COCINA_DATES);
+  push(LONGTEXT, COCINA_LONGTEXT);
+}
+
 /** Ejecuta UNA vez desde el editor. Crea/actualiza hojas, datos iniciales y el recordatorio diario. */
 function setup() {
+  registrarCocina_();
   migrarHojas_();
   const cfg = ensureSheet_(CONFIG_SHEET, ['clave', 'valor']);
   if (cfg.getLastRow() < 2) cfg.getRange(2, 1, Object.keys(DEFAULT_CONFIG).length, 2).setValues(Object.entries(DEFAULT_CONFIG));
@@ -81,8 +101,10 @@ function installTriggers() {
  * después de actualizar el código, así no hay que volver a correr setup() a mano.
  */
 function migrarHojas_() {
+  registrarCocina_();
   Object.keys(ENTITIES).forEach((k) => ensureSheet_(ENTITIES[k].sheet, ENTITIES[k].headers));
   ensureSheet_(CONFIG_SHEET, ['clave', 'valor']);
+  if (typeof COCINA_CONFIG_SHEET !== 'undefined') ensureSheet_(COCINA_CONFIG_SHEET, ['clave', 'valor']);
   PropertiesService.getScriptProperties().setProperty('SCHEMA_VERSION', SCHEMA_VERSION);
 }
 
@@ -115,10 +137,17 @@ function doGet() { return json_({ ok: true, service: 'finanzas-v2' }); }
 function doPost(e) {
   try {
     const body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    registrarCocina_();
     const user = verifyToken_(body.token);
     if (!user) return json_({ ok: false, error: 'unauthorized' });
     migrarSiHaceFalta_();
     const p = body.payload || {};
+    // Recetario: lo pueden usar el dueño y los correos de COCINA_EMAILS.
+    if (typeof COCINA_ACTIONS !== 'undefined' && COCINA_ACTIONS.indexOf(body.action) >= 0) {
+      return json_({ ok: true, data: cocinaDispatch_(body.action, p, user) });
+    }
+    // Finanzas: solo el dueño.
+    if (!user.owner) return json_({ ok: false, error: 'unauthorized' });
     switch (body.action) {
       case 'bootstrap': return json_({ ok: true, data: bootstrap_(user) });
       case 'save': return json_({ ok: true, data: upsert_(entity_(p.entity), p.record || {}) });
@@ -155,29 +184,40 @@ function bootstrap_(user) {
 
 // ================= Autenticación =================
 
+/** Correos autorizados: el dueño (todo) y los de COCINA_EMAILS (solo el recetario). */
+function autorizados_() {
+  const props = PropertiesService.getScriptProperties();
+  const owner = (props.getProperty('OWNER_EMAIL') || '').toLowerCase().trim();
+  const extra = String(props.getProperty('COCINA_EMAILS') || '').toLowerCase().split(/[,;\s]+/)
+    .map((x) => x.trim()).filter((x) => x && x !== owner);
+  return { owner: owner, todos: owner ? [owner].concat(extra) : [] };
+}
+
 function verifyToken_(token) {
   if (!token || typeof token !== 'string') return null;
   const props = PropertiesService.getScriptProperties();
-  const owner = (props.getProperty('OWNER_EMAIL') || '').toLowerCase().trim();
+  const { owner, todos } = autorizados_();
   const clientId = (props.getProperty('CLIENT_ID') || '').trim();
   if (!owner || !clientId) throw new Error('server_not_configured');
 
   const cache = CacheService.getScriptCache();
-  const key = 'tok_' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, token)).slice(0, 40);
+  // La lista de autorizados entra en la clave: si cambia, la caché anterior deja de servir.
+  const key = 'tok_' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, token + '|' + todos.join(','))).slice(0, 40);
   const cached = cache.get(key);
   if (cached) return JSON.parse(cached);
 
   const res = UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(token), { muteHttpExceptions: true });
   if (res.getResponseCode() !== 200) return null;
   const info = JSON.parse(res.getContentText());
+  const email = String(info.email || '').toLowerCase();
   const ok = (info.iss === 'accounts.google.com' || info.iss === 'https://accounts.google.com') &&
     info.aud === clientId &&
-    String(info.email || '').toLowerCase() === owner &&
+    todos.indexOf(email) >= 0 &&
     (info.email_verified === true || info.email_verified === 'true') &&
     Number(info.exp) * 1000 > Date.now();
   if (!ok) return null;
 
-  const user = { email: info.email, name: info.name || '', picture: info.picture || '' };
+  const user = { email: info.email, name: info.name || '', picture: info.picture || '', owner: email === owner };
   const ttl = Math.max(0, Math.min(600, Number(info.exp) - Math.floor(Date.now() / 1000) - 30));
   if (ttl > 0) cache.put(key, JSON.stringify(user), ttl);
   return user;
@@ -217,7 +257,7 @@ function readAll_(ent) {
   });
 }
 
-function clean_(v) { return String(v == null ? '' : v).replace(/^[=+\-@]/, "'$&").slice(0, 300); }
+function clean_(v, max) { return String(v == null ? '' : v).replace(/^[=+\-@]/, "'$&").slice(0, max || 300); }
 
 function normalize_(ent, rec) {
   const out = {};
@@ -227,7 +267,7 @@ function normalize_(ent, rec) {
     if (NUMERIC.indexOf(h) >= 0) { v = Number(v); if (!isFinite(v)) v = 0; }
     else if (BOOLEAN.indexOf(h) >= 0) v = v === true || v === 'true' || v === 'TRUE';
     else if (DATES.indexOf(h) >= 0) { v = String(v || ''); if (v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new Error('fecha inválida'); }
-    else v = clean_(v);
+    else v = clean_(v, LONGTEXT.indexOf(h) >= 0 ? 12000 : 300);
     out[h] = v;
   });
   if (ent === 'movimientos') {
@@ -238,6 +278,7 @@ function normalize_(ent, rec) {
     if (!out.cuotas) out.cuotas = 1;
   }
   if ((ent === 'centros' || ent === 'cuentas' || ent === 'metas') && !String(rec.nombre || '').trim()) throw new Error('nombre requerido');
+  if (typeof validarCocina_ === 'function') validarCocina_(ent, rec, out); // reglas de las hojas del recetario
   return out;
 }
 

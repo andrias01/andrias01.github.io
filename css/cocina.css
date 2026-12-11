@@ -1,0 +1,96 @@
+/* ===== Recetario: lo propio de esta app (se monta encima de fin.css) ===== */
+:root { --coc: #e76624; --coc-2: #00a888; }
+
+/* La app de cocina usa el naranja de la cocina en vez del azul de finanzas */
+.navbtn.active { background: rgba(231, 102, 36, .16) }
+.bottomnav .navbtn.active { color: var(--coc) }
+.btn.primary { background: var(--coc); border-color: var(--coc) }
+.btn:hover { border-color: var(--coc) }
+.fab { background: var(--coc) }
+.chip.on { border-color: var(--coc); background: rgba(231, 102, 36, .18) }
+input:focus, select:focus, textarea:focus { outline-color: rgba(231, 102, 36, .5); border-color: var(--coc) }
+
+/* ---- Semana ---- */
+.week { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(238px, 1fr)) }
+.day { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; display: flex; flex-direction: column; gap: 8px }
+.day.hoy { border-color: var(--coc); box-shadow: 0 0 0 1px var(--coc) inset }
+.day-h { display: flex; align-items: baseline; justify-content: space-between; gap: 8px }
+.day-h b { font-size: .98rem }
+.day-h .d { color: var(--muted); font-size: .78rem }
+.day.hoy .day-h .d { color: var(--coc); font-weight: 600 }
+.slot { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; cursor: pointer; color: var(--text); min-width: 0 }
+.slot:hover { border-color: var(--coc) }
+.slot .k { color: var(--muted); font-size: .7rem; text-transform: uppercase; letter-spacing: .04em; width: 58px; flex-shrink: 0 }
+.slot .v { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .9rem }
+.slot.vacio .v { color: var(--muted); font-style: italic }
+.slot.igual { border-style: dashed; opacity: .8 }
+
+/* Lo de hoy, en grande */
+.hoy-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)) }
+.hoy-card { background: var(--surface-2); border: 1px solid var(--border); border-radius: 14px; padding: 14px; cursor: pointer; display: flex; gap: 12px; align-items: center }
+.hoy-card:hover { border-color: var(--coc) }
+.hoy-card .em { font-size: 2rem; line-height: 1 }
+.hoy-card .k { color: var(--muted); font-size: .76rem; text-transform: uppercase; letter-spacing: .04em }
+.hoy-card .n { font-weight: 600; font-size: .98rem }
+.hoy-card .m { color: var(--muted); font-size: .8rem }
+
+/* ---- Recetas ---- */
+.rec-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)) }
+.rec { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; cursor: pointer; display: flex; flex-direction: column; gap: 6px }
+.rec:hover { border-color: var(--coc) }
+.rec .em { font-size: 1.8rem; line-height: 1 }
+.rec .n { font-weight: 600; line-height: 1.25 }
+.rec .m { color: var(--muted); font-size: .8rem }
+.tagline { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 2px }
+.tag { font-size: .72rem; color: var(--muted); border: 1px solid var(--border); border-radius: 99px; padding: 2px 8px }
+.tag.prot { color: #ffb08a; border-color: rgba(231, 102, 36, .45) }
+
+/* ---- Detalle de la receta ---- */
+.rec-meta { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px }
+.porc { display: flex; align-items: center; gap: 8px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 8px 10px }
+.porc .btn { padding: 2px 10px }
+.porc b { min-width: 2.2em; text-align: center }
+.ings { display: flex; flex-direction: column; gap: 2px }
+.ing { display: flex; gap: 10px; align-items: baseline; padding: 6px 2px; border-bottom: 1px dashed var(--border); font-size: .92rem }
+.ing:last-child { border-bottom: 0 }
+.ing .q { color: var(--coc); font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 86px; text-align: right; font-weight: 600 }
+.ing .n { flex: 1; min-width: 0 }
+.ing .o { color: var(--muted); font-size: .8rem }
+.pasos { list-style: none; counter-reset: p; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px }
+.pasos li { counter-increment: p; display: flex; gap: 10px; cursor: pointer; font-size: .93rem; line-height: 1.5 }
+.pasos li::before { content: counter(p); flex-shrink: 0; width: 24px; height: 24px; border-radius: 50%; background: rgba(231, 102, 36, .18); color: #ffb08a; font-size: .8rem; font-weight: 700; display: flex; align-items: center; justify-content: center; margin-top: 1px }
+.pasos li.ok { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--border) }
+.pasos li.ok::before { content: '✓'; background: rgba(10, 172, 35, .18); color: #6ee07f; text-decoration: none }
+.tip { background: rgba(251, 179, 21, .1); border: 1px solid rgba(251, 179, 21, .35); border-radius: 12px; padding: 10px 12px; font-size: .88rem; color: #ffd166 }
+
+/* ---- Editor de ingredientes ---- */
+.ing-rows { display: flex; flex-direction: column; gap: 8px; max-height: 320px; overflow-y: auto }
+.ing-row { display: grid; gap: 6px; grid-template-columns: 1fr 72px 104px 136px 34px; align-items: center }
+.ing-row input, .ing-row select { padding: 7px 9px; font-size: .88rem }
+.ing-row .i-x { padding: 6px 8px; color: #ff8a8a }
+@media (max-width:700px) {
+  .ing-row { grid-template-columns: 1fr 1fr 34px; grid-template-areas: "n n x" "q u u" "c c c" }
+  .ing-row .i-n { grid-area: n } .ing-row .i-q { grid-area: q } .ing-row .i-u { grid-area: u }
+  .ing-row .i-c { grid-area: c } .ing-row .i-x { grid-area: x }
+}
+
+/* ---- Mercado ---- */
+.mkt-group { margin-top: 14px }
+.mkt-group h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: .95rem }
+.mkt-group h3 .n { color: var(--muted); font-weight: 400; font-size: .82rem }
+.mkt { display: flex; flex-direction: column }
+.mkt-item { display: grid; grid-template-columns: 22px 1fr auto 104px; gap: 10px; align-items: center; padding: 9px 2px; border-bottom: 1px solid var(--border) }
+.mkt-item:last-child { border-bottom: 0 }
+.mkt-item.ok .nm, .mkt-item.ok .q { opacity: .45; text-decoration: line-through }
+.mkt-item .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: .93rem }
+.mkt-item .nm small { display: block; color: var(--muted); font-size: .76rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.mkt-item .q { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--coc); font-weight: 600; font-size: .9rem }
+.mkt-item input[type=text] { padding: 6px 8px; font-size: .86rem; text-align: right }
+@media (max-width:600px) {
+  .mkt-item { grid-template-columns: 22px 1fr 92px; grid-template-areas: "c n n" ". q p" }
+  .mkt-item input[type=checkbox] { grid-area: c } .mkt-item .nm { grid-area: n }
+  .mkt-item .q { grid-area: q; text-align: left } .mkt-item .p { grid-area: p }
+}
+.nota { color: var(--muted); font-size: .85rem; display: flex; gap: 8px; align-items: flex-start; padding: 6px 0 }
+
+@media (max-width:600px) { .week { grid-template-columns: 1fr } }

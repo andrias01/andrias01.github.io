@@ -1,24 +1,29 @@
-# Portafolio + Finanzas personales privadas
+# Portafolio + aplicaciones privadas (finanzas y recetario)
 
 ## Arquitectura
 
 ```
 usuario.github.io (GitHub Pages, público)
 ├── index.html        → Portafolio: sobre mí, experiencia, educación, habilidades, proyectos
-├── finanzas.html     → Login con Google → panel de finanzas
+├── finanzas.html     → Login con Google → panel de finanzas      (solo el dueño)
+├── cocina.html       → Login con Google → recetario de la semana (el dueño + COCINA_EMAILS)
 └── js/config.js      → Client ID de Google + URL del Apps Script (no son secretos)
 
         │  POST { action, payload, token }   (token = ID token de Google)
         ▼
-Google Apps Script (Web App)  →  verifica el token con Google:
-        │                         firma, expiración, audiencia (tu Client ID)
-        │                         y que el correo sea EXACTAMENTE el tuyo
+Google Apps Script (Web App)  →  verifica el token con Google: firma, expiración,
+        │                         audiencia (tu Client ID) y que el correo esté
+        │                         autorizado. Las acciones de finanzas exigen
+        │                         además que sea el correo del dueño.
         ▼
-Google Sheet privada (solo en tu Drive)  →  hojas "Movimientos" y "Categorias"
+Una sola Google Sheet privada (solo en tu Drive)
+        ├── finanzas:  Movimientos, CentrosCosto, Cuentas, MetasAhorro, MovItems, Config
+        └── recetario: Recetas, RecetaIng, Menu, Despensa, Mercado, CocinaConfig
 ```
 
-- El repositorio solo tiene código. **Ningún dato financiero queda en GitHub.**
-- Cualquiera puede abrir `finanzas.html`, pero sin tu cuenta de Google el backend responde `unauthorized` y no entrega nada.
+- El repositorio solo tiene código. **Ningún dato tuyo queda en GitHub.**
+- Las dos apps comparten el mismo Apps Script, la misma hoja de cálculo y el mismo Client ID: una sola instalación.
+- Cualquiera puede abrir las páginas, pero sin una cuenta autorizada el backend responde `unauthorized` y no entrega nada.
 
 ## Módulos de la app de finanzas
 - **Inicio**: resumen del mes (ingresos, gastos, ahorro, disponible), alertas, topes por centro, estado de tarjetas y próximos ahorros.
@@ -36,6 +41,31 @@ Google Sheet privada (solo en tu Drive)  →  hojas "Movimientos" y "Categorias"
 - **Desglose por ítems**: cada gasto o ingreso puede guardar su detalle línea por línea (producto, cantidad y valor). Al escanear una factura o un desprendible de nómina la IA lo llena solo; también se puede escribir a mano con **＋ Ítem**. **Usar suma** pone el total del desglose como valor del movimiento. Ese detalle alimenta el indicador "En qué exactamente se va el dinero".
 - **Cuentas en dólares**: si el medio de pago es una cuenta en USD, el valor se escribe en dólares y debajo se ve el equivalente en pesos con la tasa aplicada. El libro siempre guarda pesos en `monto` (así los indicadores siguen siendo comparables) y además el valor original en `montoDivisa` y la `tasa` usada.
 
+## Recetario de la semana (`cocina.html`)
+
+Qué se come cada día de la semana (desayuno, almuerzo y cena), con el paso a paso de cada plato, y **qué hay que mercar** el mes que viene.
+
+- **Semana**: los 7 días con sus tres comidas. Toca una comida vacía para elegir el plato; toca una ya puesta y se abre la receta con sus ingredientes y su paso a paso (quien esté cocinando la tiene ahí mismo en el celular).
+  - **Armar la semana** la llena sola: no repite el mismo plato ni la misma proteína en días seguidos, no mete más de un par de sopas y prefiere lo que hace más tiempo no cocinas. Se puede aplicar solo a los días vacíos o a toda la semana.
+  - **Almuerzo y cena de una sola olla**: al elegir el almuerzo viene marcado "también para la cena", así que se cocina una vez y la lista de mercado cuenta las dos comidas (4 porciones + 4 porciones = 8).
+  - **Copiar semana anterior** para las semanas que se repiten, y un resumen abajo: comidas planeadas, platos distintos, horas de cocina y reparto de proteínas.
+- **Recetas**: el recetario completo, con búsqueda por nombre, por etiqueta y **dentro del paso a paso** (busca "hogao" y salen todas las que lo usan). Cada receta guarda tipo, proteína, porciones que rinde, tiempo, dificultad, ingredientes y pasos; se crean y se editan desde la app.
+  - En el detalle, los botones **− / ＋ porciones** reescalan todos los ingredientes al instante (de 4 a 6 personas, por ejemplo) y los pasos se van tachando al tocarlos.
+- **Mercado**: elige el mes y la lista sale sola sumando los ingredientes de todo lo planeado. Agrupada por pasillo del supermercado (carnes, verduras, lácteos, granos, condimentos...), con la cantidad total ya convertida (1.250 g pasa a 1,25 kg) y diciendo para qué recetas es cada cosa.
+  - Marca lo que vayas echando al carro y escribe el precio: se guarda solo y la próxima lista ya viene con el costo estimado.
+  - **Copiar texto** (para mandarla por WhatsApp), **CSV** y **A mi correo**.
+  - Lo que sale de las sobras del día anterior (el arroz del calentado, por ejemplo) se muestra aparte y **no se compra**.
+- **Despensa**: lo que ya hay en casa se resta de la lista. Es opcional, pero evita volver a comprar el arroz que todavía tienes.
+- **Ajustes**: personas en casa, si la cena es lo mismo del almuerzo, y el botón para cargar el recetario base.
+
+### Recetario base
+Un clic carga **33 platos caseros** calculados para 4 personas, cada uno con su paso a paso detallado (tiempos, fuego y cómo saber que ya está) y su lista de ingredientes con categoría de mercado:
+
+- **10 desayunos**: arepa con quesito y chocolate, arroz con huevo y maduro, calentado paisa, huevos pericos, changua, caldo de costilla, arepa de chócolo, avena con banano, patacón con huevo y queso, fruta con yogur.
+- **23 principales**: lentejas guisadas, frijoles antioqueños, chicharrón crocante, sopa de pollo, sopa de hueso, sancocho de gallina, ajiaco, arroz con pollo, pollo sudado, pollo al horno, costillas en BBQ con aguacate, cerdo asado con yuca y ají, carne asada, sudado de res, carne molida guisada, albóndigas, espagueti a la boloñesa, mojarra frita con arroz de coco, tilapia en leche de coco, garbanzos con costilla, sopa de lentejas, pasta con atún y arroz al wok.
+
+Se puede volver a cargar sin miedo: las que ya tengas no se duplican. Y se editan o se borran como cualquier receta propia.
+
 ## Modelo de datos (Google Sheet)
 | Hoja | Columnas |
 |---|---|
@@ -45,6 +75,14 @@ Google Sheet privada (solo en tu Drive)  →  hojas "Movimientos" y "Categorias"
 | MovItems | id, movId, fecha, tipo, centro, cuenta, descripcion, cantidad, valor, origen |
 | MetasAhorro | id, nombre, monto, frecuenciaDias, proximaFecha, objetivo, centro, cuenta, activa |
 | Config | moneda, locale, limiteUso, diasAviso, emailAlertas |
+| Recetas | id, nombre, tipo (Desayuno/Principal/Acompañamiento/Postre/Bebida), proteina, porciones, tiempoMin, dificultad, icono, tags, pasos, tips, activa, creado |
+| RecetaIng | id, recetaId, nombre, cantidad, unidad, categoria, nota, orden |
+| Menu | id, fecha, comida (Desayuno/Almuerzo/Cena), recetaId, porciones, notas, creado |
+| Despensa | id, nombre, cantidad, unidad, categoria, actualizado |
+| Mercado | id, periodo (YYYY-MM), nombre, cantidad, unidad, categoria, precio, comprado, nota, creado |
+| CocinaConfig | personas, cenaIgualAlmuerzo, moneda |
+
+Del recetario: `pasos` guarda el paso a paso completo, **un paso por línea**. `RecetaIng.cantidad` es para las `porciones` que rinde esa receta y la app la escala sola según las porciones de cada día del menú. `Menu` tiene una fila por fecha y comida, así que el mismo plato puesto en almuerzo y en cena suma el doble de ingredientes en el mercado. `Mercado` es la lista guardada de cada mes: al volver a generarla se reusan los precios (como precio unitario) y las marcas de comprado. Las unidades se suman en gramos, mililitros o unidades (la libra son 500 g, 1 taza 240 ml, 1 cucharada 15 ml); la categoría `Sobras` nunca entra a la lista de compras.
 
 `MovItems` guarda el desglose de cada factura: una fila por producto o concepto, con el centro, la cuenta y la fecha del movimiento al que pertenece (así los indicadores no tienen que cruzar hojas). Se reemplaza completo cada vez que guardas el movimiento y se borra solo cuando lo eliminas.
 
@@ -59,19 +97,21 @@ Cómo se calculan las tarjetas: una compra entra al corte siguiente y se paga en
 2. Menú **Extensiones → Apps Script**.
 3. Borra el contenido de `Código.gs` y pega `apps-script/Code.gs`.
 4. Crea un segundo archivo con **＋ → Secuencia de comandos**, llámalo `FinCalc` y pega `apps-script/FinCalc.gs`.
-5. **Configuración del proyecto (⚙️)**: en Zona horaria elige `(GMT-05:00) Bogotá`. Abajo, en **Propiedades del script**, agrega:
-   - `OWNER_EMAIL` = tu correo de Google
+5. Crea un tercer archivo igual, llámalo `Cocina` y pega `apps-script/Cocina.gs` (es el recetario; si no lo pones, finanzas funciona igual).
+6. **Configuración del proyecto (⚙️)**: en Zona horaria elige `(GMT-05:00) Bogotá`. Abajo, en **Propiedades del script**, agrega:
+   - `OWNER_EMAIL` = tu correo de Google (el único que entra a finanzas)
    - `CLIENT_ID` = lo obtienes en el paso 2
+   - `COCINA_EMAILS` = los otros correos que pueden usar el recetario, separados por coma (ej. `alzateana1993@gmail.com`). Déjalo vacío si vas a ser el único.
    - (opcional, lector de facturas) `AI_PROVIDER` = `openai` y `OPENAI_API_KEY` = tu clave (paso 3)
-6. En el editor elige la función `setup` y pulsa **Ejecutar**. Acepta los permisos (hoja de cálculo, conexiones externas, enviar correo y activadores). Se crean las hojas, los centros de costo iniciales y el recordatorio diario de las 7 a.m.
-7. **Implementar → Nueva implementación → Tipo: Aplicación web**
+7. En el editor elige la función `setup` y pulsa **Ejecutar**. Acepta los permisos (hoja de cálculo, conexiones externas, enviar correo y activadores). Se crean las hojas de las dos apps, los centros de costo iniciales y el recordatorio diario de las 7 a.m.
+8. **Implementar → Nueva implementación → Tipo: Aplicación web**
    - Ejecutar como: **Yo**
    - Quién tiene acceso: **Cualquier usuario** (la seguridad la hace la verificación del token de Google)
    - Copia la URL que termina en `/exec`.
 
 ### 2. Client ID de Google (gratis)
 1. https://console.cloud.google.com/ → crea un proyecto.
-2. **APIs y servicios → Pantalla de consentimiento de OAuth**: tipo Externo, nombre de la app y tu correo. Agrégate como usuario de prueba.
+2. **APIs y servicios → Pantalla de consentimiento de OAuth**: tipo Externo, nombre de la app y tu correo. En **Usuarios de prueba** agrégate tú **y también cada correo que vaya a usar el recetario** (los mismos de `COCINA_EMAILS`). Si falta ahí, Google no deja iniciar sesión aunque el Apps Script lo tenga autorizado.
 3. **Credenciales → Crear credenciales → ID de cliente de OAuth → Aplicación web**.
    - Orígenes de JavaScript autorizados: `https://andrias01.github.io` (y `http://localhost:8000` si quieres probar en tu PC).
 4. Copia el Client ID y pégalo en la propiedad `CLIENT_ID` del Apps Script.
@@ -139,37 +179,50 @@ Lo importante es que `index.html` y `finanzas.html` queden en la **raíz** del r
 
 **4.3. Entra y prueba**
 
-Espera 1–3 minutos (GitHub tarda un poco en publicar) y abre `https://andrias01.github.io/finanzas.html`. Pulsa el botón de Google e inicia sesión con el correo que pusiste en `OWNER_EMAIL`.
+Espera 1–3 minutos (GitHub tarda un poco en publicar) y abre:
 
-Si quieres ver cómo se ve antes de configurar nada: `https://andrias01.github.io/finanzas.html?demo=1` usa datos de ejemplo y no guarda nada.
+- `https://andrias01.github.io/finanzas.html` → inicia sesión con el correo de `OWNER_EMAIL`.
+- `https://andrias01.github.io/cocina.html` → el recetario; entra el dueño o cualquier correo de `COCINA_EMAILS`. La primera vez te ofrece cargar el recetario base.
+
+Si quieres ver cómo se ven las finanzas antes de configurar nada: `https://andrias01.github.io/finanzas.html?demo=1` usa datos de ejemplo y no guarda nada.
 
 **Si algo falla:**
 
 | Qué ves | Causa casi siempre |
 |---|---|
 | El botón de Google no aparece o da error de origen | En el Client ID falta `https://andrias01.github.io` en **Orígenes de JavaScript autorizados** |
-| `unauthorized` | El correo con el que entraste no es el de `OWNER_EMAIL`, o `CLIENT_ID` en Apps Script no coincide con el de `config.js` |
+| `unauthorized` en finanzas | El correo con el que entraste no es el de `OWNER_EMAIL`, o `CLIENT_ID` en Apps Script no coincide con el de `config.js`. Los correos de `COCINA_EMAILS` **no** entran a finanzas: es a propósito |
+| `unauthorized` en el recetario | Ese correo no está en `COCINA_EMAILS` (sepáralos con coma) |
+| Google no deja iniciar sesión a la otra persona | Falta agregar su correo en **Usuarios de prueba** de la pantalla de consentimiento de OAuth (paso 2) |
+| El recetario dice que el backend no lo tiene | Falta el archivo `Cocina.gs` en el Apps Script, o volver a implementar |
 | Carga pero no trae datos | `API_URL` mal pegada (debe terminar en `/exec`) o la implementación no quedó como "Cualquier usuario" |
 | Cambiaste `Code.gs` y no pasa nada | Falta volver a implementar: ver "Actualizar el backend" abajo |
 | Dice "Ejecuta setup() primero" | Ejecuta `setup` una vez desde el editor de Apps Script |
 
 ### 5. Icono e instalación en el celular
-Ya viene listo: `finanzas.html` trae el icono de pestaña (`img/favicon.svg`) y un `manifest.webmanifest` que la vuelve instalable.
+Ya viene listo: cada app trae su icono de pestaña (`img/favicon.svg` y `img/cocina.svg`) y su manifest (`manifest.webmanifest` y `cocina.webmanifest`), así que las dos se instalan por separado.
 
-- **Android (Chrome)**: abre `finanzas.html` → menú ⋮ → **Instalar aplicación** / **Agregar a pantalla principal**. Queda con icono propio y abre sin barra del navegador.
+- **Android (Chrome)**: abre `finanzas.html` o `cocina.html` → menú ⋮ → **Instalar aplicación** / **Agregar a pantalla principal**. Queda con icono propio y abre sin barra del navegador.
 - **iPhone (Safari)**: botón **Compartir** → **Agregar a pantalla de inicio**.
+
+Para la otra persona lo más cómodo es mandarle el enlace de `cocina.html` y que lo instale así: le queda como una app más en el celular.
 
 Para cambiar el icono reemplaza los archivos de `img/` conservando los nombres y tamaños: `favicon.svg`, `favicon-32.png`, `apple-touch-icon.png` (180×180), `icon-192.png` e `icon-512.png`. Los PNG deben ser cuadrados y sin transparencia; Android recorta un círculo del centro, así que deja margen en los bordes.
 
 ### Actualizar el backend
-Si cambias `Code.gs` o `FinCalc.gs`: **Implementar → Gestionar implementaciones → ✏️ Editar → Versión: Nueva versión → Implementar**. Así la URL `/exec` no cambia. Eso es todo: **las hojas y columnas nuevas se crean solas**.
+Si cambias `Code.gs`, `FinCalc.gs` o `Cocina.gs`: **Implementar → Gestionar implementaciones → ✏️ Editar → Versión: Nueva versión → Implementar**. Así la URL `/exec` no cambia. Eso es todo: **las hojas y columnas nuevas se crean solas**.
 
 La primera petición después de actualizar compara `SCHEMA_VERSION` con lo guardado en las propiedades del script y, si cambió, crea las hojas que falten y agrega al final las columnas nuevas de las que ya existen (nunca mueve ni borra las que tienes). Después solo cuesta leer una propiedad. Si llegas a agregar columnas a `ENTITIES`, súbele el número a `SCHEMA_VERSION` y se repite el proceso.
 
 Solo necesitas ejecutar `setup` a mano la primera vez que instalas (crea además los centros de costo iniciales y el recordatorio diario) o si vienes de la versión 1.
 
+**Si ya tenías finanzas funcionando y ahora quieres el recetario**: pega `Cocina.gs` como tercer archivo, agrega la propiedad `COCINA_EMAILS`, vuelve a implementar y listo. Las hojas del recetario se crean solas en la siguiente petición (`SCHEMA_VERSION` ya va en `4`) y tus datos de finanzas no se tocan.
+
 ## Seguridad: qué protege y qué no
-- ✅ Solo un ID token válido de Google, emitido para tu Client ID y con tu correo verificado, obtiene datos.
+- ✅ Solo un ID token válido de Google, emitido para tu Client ID y con un correo verificado de la lista de autorizados, obtiene datos.
+- ✅ **Las dos apps están separadas por permisos**: los correos de `COCINA_EMAILS` solo pueden usar las acciones del recetario; si intentan cualquier acción de finanzas el backend responde `unauthorized` sin leer la hoja. Y el recetario tampoco puede escribir en las hojas de finanzas: solo acepta sus propias entidades.
+- ✅ El botón "A mi correo" del mercado envía únicamente al correo de quien está usando la app, no a uno escrito a mano.
 - ✅ Los textos se limpian para que no se inyecten fórmulas en la hoja.
-- ✅ `finanzas.html` lleva `noindex` para que los buscadores no la indexen.
+- ✅ `finanzas.html` y `cocina.html` llevan `noindex` para que los buscadores no las indexen.
+- ⚠️ Las dos personas comparten el mismo recetario, el mismo menú y la misma lista de mercado (es el punto: es la comida de la casa). Cualquiera de las dos puede editar o borrar recetas.
 - ⚠️ El token se guarda en `sessionStorage` (se borra al cerrar la pestaña) y dura ~1 hora; luego pide login otra vez.
