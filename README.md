@@ -70,13 +70,13 @@ Se puede volver a cargar sin miedo: las que ya tengas no se duplican. Y se edita
 ## Modelo de datos (Google Sheet)
 | Hoja | Columnas |
 |---|---|
-| Movimientos | id, fecha, tipo (Ingreso/Gasto/Transferencia), centro, cuenta, monto, cuotas, descripcion, notas, metaId, prestamoId, cuentaDestino, canal, refId, montoDivisa, tasa, creado |
+| Movimientos | id, fecha, tipo (Ingreso/Gasto/Transferencia), centro, cuenta, monto, cuotas, descripcion, notas, metaId, prestamoId, prestamoTipo (Cuota/Abono), cuentaDestino, canal, refId, montoDivisa, tasa, creado |
 | CentrosCosto | id, nombre, icono, color, topeMensual, esAhorro, activo, orden |
 | Cuentas | id, nombre, tipo (Crédito/Débito/Efectivo), cupo, diaCorte, diaPago, tasaEA, cuotaManejo, color, activa, saldoInicial, comCajero, comCorresponsal, comTransferencia, comConsignacion, retirosGratisMes, moneda, tasaCambio, tasaFecha, tasaFuente |
 | MovItems | id, movId, fecha, tipo, centro, cuenta, descripcion, cantidad, valor, origen |
 | MetasAhorro | id, nombre, monto, frecuenciaDias, proximaFecha, objetivo, centro, cuenta, activa |
-| Prestamos | id, nombre, entidad, tipo (Banco/Cooperativa/Fintech/Empresa/Familiar o amigo/Otro), monto, fechaDesembolso, cuotasTotal, valorCuota, periodicidadDias, primeraCuotaFecha, diaPago, tasaEA, seguro, cuotasPagadasPrevias, centro, cuenta, notas, activo |
-| Config | moneda, locale, limiteUso, diasAviso, emailAlertas |
+| Prestamos | id, nombre, entidad, tipo (Banco/Cooperativa/Fintech/Empresa/Familiar o amigo/Otro), monto, fechaDesembolso, cuotasTotal, valorCuota, periodicidadDias, primeraCuotaFecha, diaPago, tasaEA, seguro, cuotasPagadasPrevias, centro, cuenta, notas, activo, abonoReduce (Plazo/Cuota) |
+| Config | moneda, locale, diasAviso, emailAlertas y los umbrales de las recomendaciones: limiteUso, usoTarjetaCritico, metaAhorro, metaAhorroBuena, maxGastoIngreso, subidaGastos, concentracionCentro, avisoTope, avisoCuotaIngreso, maxCuotaIngreso (todos en % entero) |
 | Recetas | id, nombre, tipo (Desayuno/Principal/Acompañamiento/Postre/Bebida), proteina, porciones, tiempoMin, dificultad, icono, tags, pasos, tips, activa, creado |
 | RecetaIng | id, recetaId, nombre, cantidad, unidad, categoria, nota, orden |
 | Menu | id, fecha, comida (Desayuno/Almuerzo/Cena), recetaId, porciones, notas, creado |
@@ -95,22 +95,55 @@ Cómo se calculan los préstamos: amortización francesa (cuota fija). Hay dos f
 - **Sabes la tasa**: deja `valorCuota` en 0 y escribe la tasa E.A. La cuota se calcula sola.
 - **Solo sabes lo que te cobran** (lo más común): escribe el valor de la cuota y deja la tasa en 0. La app **deduce la tasa** a partir de lo que pediste, el valor de la cuota y el número de cuotas, y la muestra como "deducida de tu cuota". Así ves cuánto te está costando de verdad el crédito aunque la entidad nunca te lo haya dicho claro.
 
+La tasa se puede escribir **anual o mensual**: los bancos suelen imprimir las dos (23,87 % E.A. ≈ 1,80 % E.M.) y la app convierte una en otra mientras escribes. Se guarda siempre la anual.
+
 `seguro` es lo que te suman a cada cuota aparte del capital y los intereses. En los planes mensuales la primera cuota se cobra el día que indiques y de ahí en adelante el `diaPago` de cada mes (si el mes es más corto, el último día); el campo se autocompleta con el día de la primera cuota. `cuotasPagadasPrevias` es para préstamos que empezaste antes de usar la app: esas cuotas cuentan como pagadas sin tener que registrarlas una por una. De ahí en adelante, cada cuota que registras queda como un movimiento con `prestamoId`, y es eso lo que hace avanzar el plan.
 
-Cómo se calculan las tarjetas: una compra entra al corte siguiente y se paga en la fecha de pago de ese corte. Con 2 o más cuotas se aplica la tasa E.A. convertida a mensual (cuota fija). Se asume que pagas cada cuota a tiempo. "Puedes gastar hasta" es lo menor entre el cupo disponible, el uso sano del cupo (30% por defecto) y tu flujo libre del mes.
+### Pagar y abonar
+
+Las cuotas y los abonos se pagan desde **cualquier cuenta: débito, efectivo o tarjeta de crédito**. Si pagas con tarjeta, la app te avisa de que la deuda no desaparece sino que se mueve al cupo de la tarjeta, que casi siempre cobra más interés.
+
+Hay dos clases de pago, y es la columna `prestamoTipo` la que las distingue:
+
+| | Qué hace |
+|---|---|
+| **Cuota** | Avanza el plan una cuota. Es el pago normal del mes. Un movimiento con `prestamoId` y sin `prestamoTipo` cuenta como cuota (así siguen valiendo los que ya tenías registrados). |
+| **Abono** | Abono extraordinario **a capital**. No avanza el contador de cuotas: baja el saldo y recalcula el plan. |
+
+Qué pasa con un abono depende de `abonoReduce`, que configuras por préstamo porque cada entidad lo hace distinto:
+
+- **Plazo** (por defecto): la cuota sigue igual y pagas menos cuotas. Es lo que más intereses ahorra.
+- **Cuota**: el plazo sigue igual y la cuota baja.
+
+Antes de guardar un abono la app te dice cuánto quedarías debiendo, cuántos intereses te ahorras y en qué fecha terminarías de pagar.
+
+Cómo se calculan las tarjetas: una compra entra al corte siguiente y se paga en la fecha de pago de ese corte. Con 2 o más cuotas se aplica la tasa E.A. convertida a mensual (cuota fija). Se asume que pagas cada cuota a tiempo. "Puedes gastar hasta" es lo menor entre el cupo disponible, el uso sano del cupo y tu flujo libre del mes.
+
+### Preferencias y recomendaciones
+
+Los umbrales con los que la app decide qué aconsejarte **no están quemados en el código**: se editan en **Ajustes → Preferencias y recomendaciones** y se guardan en la hoja `Config`. Son cuánto esperas ahorrar, cuánto puedes gastar de lo que ganas, cuánto pueden subir tus gastos de un periodo a otro, cuánta concentración aceptas en un solo centro de costo, a qué porcentaje de un tope te aviso, el uso sano y el uso crítico del cupo de las tarjetas, y cuánto pueden pesar las cuotas de tus préstamos sobre tus ingresos.
+
+Los valores por defecto viven en un solo sitio, `FinCalc.UMBRALES` (`js/fin-calc.js`), y de ahí los toman la app, la hoja y el correo diario, para que los tres digan siempre lo mismo. El botón **Restablecer recomendados** vuelve a esos valores, y la pantalla no te deja guardar combinaciones incoherentes (por ejemplo un uso crítico del cupo por debajo del uso sano).
 
 ## Instalación (unos 20 minutos)
 
 ### 1. Hoja de cálculo + Apps Script
 1. Crea una Google Sheet nueva (ej. "Finanzas personales").
 2. Menú **Extensiones → Apps Script**.
-3. Borra el contenido de `Código.gs` y pega `apps-script/Code.gs`.
-4. Crea un archivo por cada uno de los demás con **＋ → Secuencia de comandos** y pega su
-   contenido. El nombre debe ser el mismo **sin la extensión** (`Modelo`, `Sanitize`, …).
-   El orden en el editor da igual.
+3. **Borra el archivo `Código.gs`** que viene por defecto: pasa el mouse sobre él en la
+   lista de la izquierda → menú **⋮** → **Eliminar**.
+
+   > ⚠️ Esto no es opcional. Todos los archivos comparten un único ámbito global, así que
+   > si dejas el `Código.gs` viejo junto a los nuevos, el proyecto entero falla al
+   > arrancar con `SyntaxError: Identifier 'ENTITIES' has already been declared`.
+
+4. Crea un archivo por cada uno de los de abajo con **＋ → Secuencia de comandos** y pega
+   su contenido. El nombre debe ser el mismo **sin la extensión** (`Code`, `Modelo`,
+   `Sanitize`, …). El orden en el editor da igual.
 
    | Archivo | ¿Obligatorio? | Qué hace |
    |---|---|---|
+   | `Code` | sí | recibe las peticiones de la web y revisa quién entra |
    | `Modelo` | sí | las hojas y columnas que se van a crear |
    | `Sanitize` | sí | revisa y limpia todo lo que entra |
    | `Schema` | sí | `setup()`, columnas automáticas y `diagnostico()` |
@@ -120,7 +153,7 @@ Cómo se calculan las tarjetas: una compra entra al corte siguiente y se paga en
    | `FinCalc` | sí | los cálculos (copia exacta de `js/fin-calc.js`) |
    | `Cocina` | no | el recetario. Si no lo pones, finanzas funciona igual |
 
-   > ¿Prefieres no copiar y pegar ocho archivos? Con `clasp` es un solo comando.
+   > ¿Prefieres no copiar y pegar nueve archivos? Con `clasp` es un solo comando.
    > Está explicado en `apps-script/LEEME.md`.
 
 5. **Configuración del proyecto (⚙️)**: en Zona horaria elige `(GMT-05:00) Bogotá`. Abajo, en **Propiedades del script**, agrega:
@@ -227,6 +260,7 @@ Si quieres ver cómo se ven las finanzas antes de configurar nada: `https://andr
 | Carga pero no trae datos | `API_URL` mal pegada (debe terminar en `/exec`) o la implementación no quedó como "Cualquier usuario" |
 | Cambiaste un archivo del backend y no pasa nada | Falta volver a implementar: ver "Actualizar el backend" abajo |
 | Dice "Ejecuta setup() primero" | Ejecuta `setup` una vez desde el editor de Apps Script |
+| `SyntaxError: Identifier 'ENTITIES' has already been declared` | Quedó el `Código.gs` viejo junto a los archivos nuevos. Bórralo (⋮ → Eliminar). Pasa lo mismo si pegaste el contenido de un archivo en dos sitios |
 | Cualquier otra cosa rara | Ejecuta la función `diagnostico` en el editor y mira **Ver → Registros**: dice qué falta |
 
 ### 5. Icono e instalación en el celular
@@ -254,6 +288,8 @@ Tus datos no se tocan: el esquema es el mismo. Después vuelve a implementar.
 **Si ya tenías finanzas funcionando y ahora quieres el recetario**: pega `Cocina.gs` como un archivo más, agrega la propiedad `COCINA_EMAILS`, vuelve a implementar y listo. Las hojas del recetario se crean solas en la siguiente petición (`SCHEMA_VERSION` ya va en `6`) y tus datos de finanzas no se tocan.
 
 **Si ya la tenías y actualizas a la versión con préstamos**: solo vuelve a implementar. La hoja `Prestamos` y la columna `prestamoId` de `Movimientos` se crean solas en la siguiente petición; tus movimientos quedan intactos.
+
+**Si actualizas a la versión con abonos a capital**: igual, solo vuelve a implementar. Las columnas `prestamoTipo` (en `Movimientos`) y `abonoReduce` (en `Prestamos`) se crean solas con la migración v7, y las filas que ya tenías quedan como estaban: un pago sin `prestamoTipo` sigue contando como cuota y un préstamo sin `abonoReduce` acorta el plazo. No hay que ejecutar `setup()`.
 
 ## Seguridad: qué protege y qué no
 - ✅ Solo un ID token válido de Google, emitido para tu Client ID y con un correo verificado de la lista de autorizados, obtiene datos.

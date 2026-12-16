@@ -33,6 +33,16 @@ function dailyAlerts(forzar) {
 }
 
 /**
+ * Umbral configurable, devuelto en tanto por uno (la configuración los guarda en
+ * porcentaje entero). Si la hoja todavía no tiene la clave, cae a FinCalc.UMBRALES y
+ * de ahí a DEFAULT_CONFIG: el correo y la pantalla de Indicadores usan el mismo número.
+ */
+function umbralPct_(cfg, clave) {
+  const base = (typeof FinCalc !== 'undefined' && FinCalc.UMBRALES) || {};
+  return (Number((cfg || {})[clave]) || Number(base[clave]) || Number(DEFAULT_CONFIG[clave]) || 0) / 100;
+}
+
+/**
  * Arma la lista de recordatorios. Separada de dailyAlerts para poder leerla sin
  * mandar correo: ejecuta `Logger.log(calcularAlertas_(readConfig_()).join('\n'))`.
  */
@@ -44,6 +54,9 @@ function calcularAlertas_(cfg) {
   const centros = readAll_('centros');
   const fmt = (n) => '$' + Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
   const alertas = [];
+  // Umbrales configurables desde Ajustes (antes estaban quemados aquí).
+  const usoCritico = umbralPct_(cfg, 'usoTarjetaCritico');
+  const avisoTope = umbralPct_(cfg, 'avisoTope');
 
   // Metas de ahorro
   C.estadoMetas(readAll_('metas'), movs, hoy).forEach((m) => {
@@ -57,7 +70,7 @@ function calcularAlertas_(cfg) {
     if (e.diasAlPago <= aviso && e.valorProximoPago > 0) alertas.push('💳 <b>' + t.nombre + '</b>: paga ' + fmt(e.valorProximoPago) + (e.diasAlPago === 0 ? ' <b>hoy</b>' : ' antes del ' + e.proximoPago) + '.');
     if (e.diasAlCorte === 0) alertas.push('💳 <b>' + t.nombre + '</b>: hoy es el corte. Desde mañana tus compras se pagan en ~' + e.diasFinanciacionMejor + ' días.');
     else if (e.diasAlCorte <= aviso) alertas.push('💳 <b>' + t.nombre + '</b>: corte en ' + e.diasAlCorte + ' día(s). Si puedes, espera al ' + e.mejorDia + ' para comprar.');
-    if (e.uso >= 0.7) alertas.push('⚠️ <b>' + t.nombre + '</b>: usas el ' + Math.round(e.uso * 100) + '% del cupo.');
+    if (e.uso >= usoCritico) alertas.push('⚠️ <b>' + t.nombre + '</b>: usas el ' + Math.round(e.uso * 100) + '% del cupo.');
   });
 
   // Préstamos
@@ -66,7 +79,7 @@ function calcularAlertas_(cfg) {
     if (e.pagado100) return;
     const quien = p.entidad ? ' (' + p.entidad + ')' : '';
     if (e.atrasadas.length) alertas.push('🏦 Préstamo <b>' + p.nombre + '</b>' + quien + ': ' + e.atrasadas.length + ' cuota(s) sin registrar desde el ' + e.atrasadas[0].fecha + '.');
-    else if (e.diasAlPago <= aviso) alertas.push('🏦 Préstamo <b>' + p.nombre + '</b>' + quien + ': te cobran ' + fmt(e.proxima.cuota) + (e.diasAlPago === 0 ? ' <b>hoy</b>' : ' el ' + e.proxima.fecha) + ' (cuota ' + e.proxima.numero + ' de ' + e.n + ').');
+    else if (e.proxima && e.diasAlPago !== null && e.diasAlPago <= aviso) alertas.push('🏦 Préstamo <b>' + p.nombre + '</b>' + quien + ': te cobran ' + fmt(e.proxima.cuota) + (e.diasAlPago === 0 ? ' <b>hoy</b>' : ' el ' + e.proxima.fecha) + ' (cuota ' + e.proxima.numero + ' de ' + e.n + ').');
   });
 
   // Topes por centro de costo
@@ -76,7 +89,7 @@ function calcularAlertas_(cfg) {
     const g = C.sum(delMes.filter((m) => m.centro === c.id), (m) => m.monto);
     const u = g / c.topeMensual;
     if (u >= 1) alertas.push('🚨 ' + c.icono + ' <b>' + c.nombre + '</b> superó su tope del mes: ' + fmt(g) + ' de ' + fmt(c.topeMensual) + '.');
-    else if (u >= 0.8) alertas.push('⚠️ ' + c.icono + ' <b>' + c.nombre + '</b> va en el ' + Math.round(u * 100) + '% de su tope del mes.');
+    else if (u >= avisoTope) alertas.push('⚠️ ' + c.icono + ' <b>' + c.nombre + '</b> va en el ' + Math.round(u * 100) + '% de su tope del mes.');
   });
 
   return alertas;

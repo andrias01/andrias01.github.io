@@ -162,9 +162,17 @@ function readConfig_() {
   if (sh && sh.getLastRow() > 1) {
     sh.getDataRange().getValues().slice(1).forEach((r) => { if (r[0] !== '') cfg[String(r[0])] = r[1]; });
   }
-  cfg.limiteUso = Number(cfg.limiteUso) || 30;
-  cfg.diasAviso = Number(cfg.diasAviso) || 3;
-  cfg.emailAlertas = cfg.emailAlertas === true || cfg.emailAlertas === 'TRUE' || cfg.emailAlertas === 'true';
+  // La hoja devuelve cada celda como Number, Boolean, Date o String según lo que Sheets
+  // crea que es, así que se coacciona por el tipo declarado en DEFAULT_CONFIG. Así un
+  // umbral nuevo solo se agrega en Modelo.gs, no aquí.
+  // Un número vacío, de texto o 0 vuelve a su valor por defecto; el texto se fuerza a
+  // String porque un Date en la respuesta del web app revienta la serialización.
+  Object.keys(DEFAULT_CONFIG).forEach((k) => {
+    const t = typeof DEFAULT_CONFIG[k];
+    if (t === 'number') cfg[k] = Number(cfg[k]) || DEFAULT_CONFIG[k];
+    else if (t === 'boolean') cfg[k] = cfg[k] === true || cfg[k] === 'TRUE' || cfg[k] === 'true';
+    else cfg[k] = String(cfg[k] == null ? '' : cfg[k]);
+  });
   return cfg;
 }
 

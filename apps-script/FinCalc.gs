@@ -197,59 +197,99 @@
 
   const pctCambio = (a, b) => (b ? (a - b) / Math.abs(b) : a ? 1 : 0);
 
-  /** Recomendaciones automáticas basadas en reglas. */
+  /**
+   * Umbrales de las recomendaciones, en porcentaje entero (misma convención que config.limiteUso).
+   * Son los valores por defecto: cada uno se puede sobrescribir desde la configuración de la app.
+   */
+  const UMBRALES = {
+    metaAhorro: 10,          // tasa de ahorro mínima sana (%)
+    metaAhorroBuena: 20,     // a partir de aquí felicita (%)
+    maxGastoIngreso: 90,     // gastar más de esto de lo que ganas es crítico (%)
+    limiteUso: 30,           // uso sano del cupo de la tarjeta (%)
+    usoTarjetaCritico: 70,   // uso del cupo que ya es crítico (%)
+    avisoTope: 80,           // % del tope de un centro al que avisa
+    maxCuotaIngreso: 30,     // cuotas de préstamos sobre ingresos: crítico (%)
+    avisoCuotaIngreso: 20,   // cuotas de préstamos sobre ingresos: alerta (%)
+    subidaGastos: 15,        // subida del gasto total vs. periodo anterior que alerta (%)
+    subidaCentro: 30,        // subida de un centro de costo vs. periodo anterior que se menciona (%)
+    concentracionCentro: 40, // un centro que concentre más de esto de tus gastos (%)
+    tasaCara: 20,            // E.A. desde la cual conviene abonar a capital antes que ahorrar (%)
+  };
+
+  /**
+   * Recomendaciones automáticas basadas en reglas.
+   * ctx.cfg es la configuración de la app: cada umbral sale de ahí y, si no está, de UMBRALES.
+   * ctx.movs (opcional) son los movimientos completos; solo se usan para simular un abono a capital.
+   */
   function recomendaciones(ctx) {
     const { tot, totPrev, centrosRows, centrosPrev, tarjetas, metas, prestamos, fmt } = ctx;
+    const cfg = ctx.cfg || {};
+    const U = (k) => Number(cfg[k]) || UMBRALES[k];
+    const metaAhorro = U('metaAhorro'), metaAhorroBuena = U('metaAhorroBuena'), maxGastoIngreso = U('maxGastoIngreso');
+    const limiteUso = U('limiteUso'), usoTarjetaCritico = U('usoTarjetaCritico'), avisoTope = U('avisoTope');
+    const maxCuotaIngreso = U('maxCuotaIngreso'), avisoCuotaIngreso = U('avisoCuotaIngreso');
+    const subidaGastos = U('subidaGastos'), subidaCentro = U('subidaCentro'), concentracion = U('concentracionCentro'), tasaCara = U('tasaCara');
+    const aviso = Number(ctx.diasAviso) || 5; // días antes del cobro en los que ya hay que avisar
     const r = [];
     if (tot.ingresos > 0) {
-      if (tot.tasaAhorro < 0.1) r.push({ nivel: 'alerta', texto: `Tu tasa de ahorro es ${Math.round(tot.tasaAhorro * 100)}%. La meta recomendada es al menos 10–20% de tus ingresos.` });
-      else if (tot.tasaAhorro >= 0.2) r.push({ nivel: 'bien', texto: `¡Excelente! Estás ahorrando el ${Math.round(tot.tasaAhorro * 100)}% de tus ingresos.` });
+      if (tot.tasaAhorro < metaAhorro / 100) r.push({ nivel: 'alerta', texto: `Tu tasa de ahorro es ${Math.round(tot.tasaAhorro * 100)}%. La meta recomendada es al menos ${metaAhorro}% de tus ingresos.` });
+      else if (tot.tasaAhorro >= metaAhorroBuena / 100) r.push({ nivel: 'bien', texto: `¡Excelente! Estás ahorrando el ${Math.round(tot.tasaAhorro * 100)}% de tus ingresos.` });
       const ratioGasto = tot.gastos / tot.ingresos;
-      if (ratioGasto > 0.9) r.push({ nivel: 'critico', texto: `Gastas el ${Math.round(ratioGasto * 100)}% de lo que ganas. Revisa los centros de costo con mayor gasto.` });
+      if (ratioGasto > maxGastoIngreso / 100) r.push({ nivel: 'critico', texto: `Gastas el ${Math.round(ratioGasto * 100)}% de lo que ganas. Revisa los centros de costo con mayor gasto.` });
     } else if (tot.gastos > 0) {
       r.push({ nivel: 'info', texto: 'No hay ingresos registrados en este periodo: registra tu nómina u otros ingresos para evaluar mejor.' });
     }
     if (tot.balance < 0) r.push({ nivel: 'critico', texto: `Gastaste ${fmt(-tot.balance)} más de lo que ingresó en este periodo.` });
     centrosRows.filter((c) => c.tope && c.usoTope >= 1).forEach((c) => r.push({ nivel: 'critico', texto: `${c.icono || ''} ${c.nombre} superó su tope: ${fmt(c.gastos)} de ${fmt(c.tope)}.` }));
-    centrosRows.filter((c) => c.tope && c.usoTope >= 0.8 && c.usoTope < 1).forEach((c) => r.push({ nivel: 'alerta', texto: `${c.icono || ''} ${c.nombre} va en el ${Math.round(c.usoTope * 100)}% de su tope.` }));
+    centrosRows.filter((c) => c.tope && c.usoTope >= avisoTope / 100 && c.usoTope < 1).forEach((c) => r.push({ nivel: 'alerta', texto: `${c.icono || ''} ${c.nombre} va en el ${Math.round(c.usoTope * 100)}% de su tope.` }));
     if (totPrev && totPrev.gastos > 0) {
       const ch = pctCambio(tot.gastos, totPrev.gastos);
-      if (ch > 0.15) r.push({ nivel: 'alerta', texto: `Tus gastos subieron ${Math.round(ch * 100)}% frente al periodo anterior.` });
+      if (ch > subidaGastos / 100) r.push({ nivel: 'alerta', texto: `Tus gastos subieron ${Math.round(ch * 100)}% frente al periodo anterior.` });
       else if (ch < -0.1) r.push({ nivel: 'bien', texto: `Tus gastos bajaron ${Math.round(-ch * 100)}% frente al periodo anterior.` });
     }
     if (centrosPrev) {
       const prevById = Object.fromEntries(centrosPrev.map((c) => [c.id, c]));
       const subidas = centrosRows.filter((c) => !c.esAhorro && prevById[c.id] && prevById[c.id].gastos > 0)
         .map((c) => ({ c, ch: pctCambio(c.gastos, prevById[c.id].gastos), dif: c.gastos - prevById[c.id].gastos }))
-        .filter((x) => x.ch > 0.3 && x.dif > 0).sort((a, b) => b.dif - a.dif).slice(0, 2);
+        .filter((x) => x.ch > subidaCentro / 100 && x.dif > 0).sort((a, b) => b.dif - a.dif).slice(0, 2);
       subidas.forEach((x) => r.push({ nivel: 'info', texto: `${x.c.icono || ''} ${x.c.nombre} subió ${Math.round(x.ch * 100)}% (+${fmt(x.dif)}) frente al periodo anterior.` }));
     }
     const top = centrosRows.filter((c) => !c.esAhorro && c.gastos > 0).sort((a, b) => b.gastos - a.gastos)[0];
-    if (top && tot.gastos > 0 && top.gastos / tot.gastos > 0.4) r.push({ nivel: 'info', texto: `${top.icono || ''} ${top.nombre} concentra el ${Math.round((top.gastos / tot.gastos) * 100)}% de tus gastos.` });
+    if (top && tot.gastos > 0 && top.gastos / tot.gastos > concentracion / 100) r.push({ nivel: 'info', texto: `${top.icono || ''} ${top.nombre} concentra el ${Math.round((top.gastos / tot.gastos) * 100)}% de tus gastos.` });
     (tarjetas || []).forEach((t) => {
-      if (t.estado.uso > 0.3) r.push({ nivel: t.estado.uso > 0.7 ? 'critico' : 'alerta', texto: `Tarjeta ${t.nombre}: usas el ${Math.round(t.estado.uso * 100)}% del cupo. Lo sano es menos del 30%.` });
-      if (t.estado.diasAlPago >= 0 && t.estado.diasAlPago <= 5 && t.estado.valorProximoPago > 0) r.push({ nivel: 'alerta', texto: `Tarjeta ${t.nombre}: paga ${fmt(t.estado.valorProximoPago)} antes del ${t.estado.proximoPago}.` });
+      if (t.estado.uso > limiteUso / 100) r.push({ nivel: t.estado.uso > usoTarjetaCritico / 100 ? 'critico' : 'alerta', texto: `Tarjeta ${t.nombre}: usas el ${Math.round(t.estado.uso * 100)}% del cupo. Lo sano es menos del ${limiteUso}%.` });
+      if (t.estado.diasAlPago >= 0 && t.estado.diasAlPago <= aviso && t.estado.valorProximoPago > 0) r.push({ nivel: 'alerta', texto: `Tarjeta ${t.nombre}: paga ${fmt(t.estado.valorProximoPago)} antes del ${t.estado.proximoPago}.` });
     });
     (metas || []).filter((m) => m.vencida).forEach((m) => r.push({ nivel: 'alerta', texto: `Ahorro pendiente: ${m.nombre} (${fmt(m.monto)}) desde el ${m.proximaFecha}.` }));
     (prestamos || []).forEach((p) => {
       const e = p.estado;
       if (e.pagado100) return;
       if (e.atrasadas.length) r.push({ nivel: 'critico', texto: `Préstamo ${p.nombre} (${p.entidad || 'sin entidad'}): ${e.atrasadas.length} cuota(s) sin registrar desde el ${e.atrasadas[0].fecha}.` });
-      else if (e.diasAlPago !== null && e.diasAlPago <= 5) r.push({ nivel: 'alerta', texto: `Préstamo ${p.nombre}: te cobran ${fmt(e.proxima.cuota)} el ${e.proxima.fecha} (cuota ${e.proxima.numero} de ${e.n}).` });
+      else if (e.diasAlPago !== null && e.diasAlPago <= aviso) r.push({ nivel: 'alerta', texto: `Préstamo ${p.nombre}: te cobran ${fmt(e.proxima.cuota)} el ${e.proxima.fecha} (cuota ${e.proxima.numero} de ${e.n}).` });
     });
     if (prestamos && prestamos.length) {
       const vivos = prestamos.filter((p) => !p.estado.pagado100);
       const deuda = sum(vivos, (p) => p.estado.saldo);
       if (deuda > 0) {
         const cuotaMes = sum(vivos, (p) => (p.estado.proxima ? p.estado.proxima.cuota : 0));
-        if (tot.ingresos > 0 && cuotaMes / tot.ingresos > 0.3) r.push({ nivel: 'critico', texto: `Tus cuotas de préstamos (${fmt(cuotaMes)}) se llevan el ${Math.round((cuotaMes / tot.ingresos) * 100)}% de tus ingresos. Lo sano es no pasar del 30%.` });
-        else if (tot.ingresos > 0 && cuotaMes / tot.ingresos > 0.2) r.push({ nivel: 'alerta', texto: `Tus cuotas de préstamos (${fmt(cuotaMes)}) son el ${Math.round((cuotaMes / tot.ingresos) * 100)}% de tus ingresos.` });
+        if (tot.ingresos > 0 && cuotaMes / tot.ingresos > maxCuotaIngreso / 100) r.push({ nivel: 'critico', texto: `Tus cuotas de préstamos (${fmt(cuotaMes)}) se llevan el ${Math.round((cuotaMes / tot.ingresos) * 100)}% de tus ingresos. Lo sano es no pasar del ${maxCuotaIngreso}%.` });
+        else if (tot.ingresos > 0 && cuotaMes / tot.ingresos > avisoCuotaIngreso / 100) r.push({ nivel: 'alerta', texto: `Tus cuotas de préstamos (${fmt(cuotaMes)}) son el ${Math.round((cuotaMes / tot.ingresos) * 100)}% de tus ingresos.` });
         else r.push({ nivel: 'info', texto: `Debes ${fmt(deuda)} en ${vivos.length} préstamo(s). Pagarás ${fmt(sum(vivos, (p) => p.estado.interesesPendientes))} más en intereses.` });
+      }
+      // Deuda cara con plata libre en la mano: abonar a capital rinde más que dejarla quieta.
+      // Sin ctx.movs la simulación parte del plan sin abonos, así que el ahorro mostrado es el máximo.
+      const flujoLibre = typeof ctx.flujoLibre === 'number' ? Math.max(0, ctx.flujoLibre) : Math.max(0, tot.balance);
+      const caro = vivos.filter((p) => p.estado.saldo > 0 && p.estado.tasaEA > tasaCara).sort((a, b) => b.estado.tasaEA - a.estado.tasaEA)[0];
+      if (flujoLibre > 0 && caro) {
+        const abono = Math.min(flujoLibre, caro.estado.saldo);
+        const sim = simularAbono(caro, ctx.movs || [], { monto: abono, fecha: ctx.hoy }, { hoy: ctx.hoy });
+        const efecto = sim.cuotasAhorradas > 0 ? `y terminas ${sim.cuotasAhorradas} cuota(s) antes` : `y tu cuota baja a ${fmt(sim.nuevaCuota)}`;
+        if (sim.interesAhorrado > 0) r.push({ nivel: 'info', texto: `Préstamo ${caro.nombre} te cuesta ${Math.round(caro.estado.tasaEA)}% E.A.: si abonas ${fmt(abono)} a capital te ahorras ${fmt(sim.interesAhorrado)} en intereses ${efecto}.` });
       }
     }
     if (tot.ingresos > 0 && tarjetas && tarjetas.length) {
       const prox = sum(tarjetas, (t) => t.estado.valorProximoPago);
-      if (prox / tot.ingresos > 0.3) r.push({ nivel: 'alerta', texto: `Tus pagos de tarjeta del próximo mes (${fmt(prox)}) superan el 30% de tus ingresos del periodo.` });
+      if (prox / tot.ingresos > maxCuotaIngreso / 100) r.push({ nivel: 'alerta', texto: `Tus pagos de tarjeta del próximo mes (${fmt(prox)}) superan el ${maxCuotaIngreso}% de tus ingresos del periodo.` });
     }
     if (!r.length) r.push({ nivel: 'bien', texto: 'Todo en orden en este periodo. Sigue registrando tus movimientos.' });
     return r;
@@ -353,6 +393,13 @@
   /** Tasa efectiva anual (%) equivalente a una tasa del periodo. */
   const eaDesdePeriodo = (i, dias) => (Math.pow(1 + (Number(i) || 0), periodosAnio(dias)) - 1) * 100;
 
+  // Los bancos cotizan la tasa mensual ("1,80% M.V.") y el contrato trae la E.A.: el mismo número
+  // dicho de dos maneras. Estos dos helpers son el puente, para no repetir la fórmula en la interfaz.
+  /** % efectivo anual a partir de un % mensual. 1,80 -> 23,87. */
+  const eaDesdeMensual = (em) => eaDesdePeriodo((Number(em) || 0) / 100, 30);
+  /** % mensual a partir de un % efectivo anual. 23,87 -> 1,80. */
+  const mensualDesdeEa = (ea) => tasaPeriodo(ea, 30) * 100;
+
   /** Fecha de la cuota k (k = 0 es la primera). Los planes mensuales respetan el día de cobro. */
   function fechaCuotaPrestamo(prestamo, k) {
     const dias = Number(prestamo.periodicidadDias) || 30;
@@ -366,40 +413,73 @@
    * Plan de cuotas de un préstamo (sistema francés: cuota fija).
    * Si la entidad ya dijo cuánto vale la cuota se usa ese valor; cuando además no sabes la tasa,
    * se deduce de lo que te cobran. "seguro" es lo que se suma a cada cuota (seguros, administración).
+   * "abonos" ([{fecha, monto}]) son abonos extraordinarios a capital: lo que ya habías abonado al
+   * llegar a cada cuota se descuenta del saldo antes de liquidar su interés. Según prestamo.abonoReduce
+   * el abono acorta el plazo ('Plazo', por defecto: misma cuota, menos cuotas) o baja la cuota ('Cuota').
    */
-  function planPrestamo(prestamo) {
+  function planPrestamo(prestamo, abonos) {
     const P = Number(prestamo.monto) || 0;
     const n = Math.max(1, parseInt(prestamo.cuotasTotal, 10) || 1);
     const dias = Number(prestamo.periodicidadDias) || 30;
     const extra = Number(prestamo.seguro) || 0;
     const fija = Number(prestamo.valorCuota) || 0;
     const i = Number(prestamo.tasaEA) > 0 ? tasaPeriodo(prestamo.tasaEA, dias) : fija ? tasaImplicita(P, fija, n) : 0;
-    const cuota = fija || (i > 0 ? (P * i) / (1 - Math.pow(1 + i, -n)) : P / n);
+    // Los abonos llegan de los movimientos, que vienen en cualquier orden: aquí se aplican por fecha.
+    const extras = (abonos || []).map((a) => ({ fecha: String(a.fecha || ''), monto: Number(a.monto) || 0 }))
+      .filter((a) => a.monto > 0 && a.fecha).sort((a, b) => a.fecha.localeCompare(b.fecha));
+    const hayAbonos = extras.length > 0;
+    const bajaCuota = String(prestamo.abonoReduce || 'Plazo') === 'Cuota';
+    let cuota = fija || (i > 0 ? (P * i) / (1 - Math.pow(1 + i, -n)) : P / n);
     const out = [];
     let saldo = P;
+    let a = 0;
     for (let k = 0; k < n; k++) {
+      const fecha = fechaCuotaPrestamo(prestamo, k);
+      // El abono baja el saldo ANTES de liquidar el interés de la cuota: por eso ahorra intereses.
+      let abonoAplicado = 0;
+      while (a < extras.length && extras[a].fecha <= fecha) { abonoAplicado += Math.min(saldo - abonoAplicado, extras[a].monto); a++; }
+      saldo -= abonoAplicado;
+      // Las ramas de abono están detrás de "hayAbonos" a propósito: sin abonos el plan sale idéntico al de siempre.
+      if (hayAbonos && saldo <= 0.005) break; // el abono liquidó el préstamo: no hay más cuotas que cobrar
+      if (hayAbonos && bajaCuota && abonoAplicado > 0) {
+        const restantes = n - k;
+        cuota = i > 0 ? (saldo * i) / (1 - Math.pow(1 + i, -restantes)) : saldo / restantes;
+      }
       const interes = saldo * i;
       // En la última cuota se abona todo el saldo que quede, así el plan siempre cierra en cero.
       const capital = k === n - 1 ? saldo : Math.max(0, Math.min(saldo, cuota - interes));
       saldo -= capital;
-      out.push({ numero: k + 1, fecha: fechaCuotaPrestamo(prestamo, k), cuota: capital + interes + extra, capital, interes, seguro: extra, saldo, prestamoId: prestamo.id, nombre: prestamo.nombre, entidad: prestamo.entidad });
+      out.push({ numero: k + 1, fecha, cuota: capital + interes + extra, capital, interes, seguro: extra, saldo, abonoAplicado, prestamoId: prestamo.id, nombre: prestamo.nombre, entidad: prestamo.entidad });
+      if (hayAbonos && saldo <= 0.005) break; // con el plazo acortado la última cuota llega antes
     }
     return out;
   }
 
+  // Un movimiento con prestamoId y sin prestamoTipo es una cuota: así siguen valiendo los ya registrados.
+  /** true si el movimiento es un abono extraordinario a capital y no una cuota del plan. */
+  const esAbonoCapital = (m) => String((m && m.prestamoTipo) || 'Cuota') === 'Abono';
+
   /**
    * Estado de un préstamo a la fecha "hoy".
-   * Las cuotas pagadas se cuentan de los movimientos marcados con prestamoId
-   * más las que ya habías pagado antes de registrarlo en la app.
+   * Las cuotas pagadas se cuentan de los movimientos marcados con prestamoId cuyo prestamoTipo no es
+   * 'Abono', más las que ya habías pagado antes de registrarlo en la app. Los abonos a capital NO
+   * avanzan el contador de cuotas: bajan el saldo y con él el plazo (o la cuota, según abonoReduce).
    */
   function estadoPrestamo(prestamo, movs, ctx) {
     const hoy = (ctx && ctx.hoy) || today();
     const aviso = (ctx && ctx.diasAviso) || 0;
-    const plan = planPrestamo(prestamo);
+    const monto = Number(prestamo.monto) || 0;
+    const propios = (movs || []).filter((m) => m.prestamoId === prestamo.id && m.tipo !== 'Transferencia');
+    const pagos = propios.filter((m) => !esAbonoCapital(m));
+    const abonos = propios.filter(esAbonoCapital)
+      .map((m) => ({ id: m.id, fecha: String(m.fecha || ''), monto: Number(m.monto) || 0, descripcion: m.descripcion || '', cuenta: m.cuenta || '' }))
+      .sort((x, y) => x.fecha.localeCompare(y.fecha));
+    const abonado = sum(abonos, (x) => x.monto);
+    const planOriginal = planPrestamo(prestamo);
+    const plan = abonos.length ? planPrestamo(prestamo, abonos) : planOriginal;
     const n = plan.length;
     const dias = Number(prestamo.periodicidadDias) || 30;
-    const iPeriodo = Number(prestamo.tasaEA) > 0 ? tasaPeriodo(prestamo.tasaEA, dias) : tasaImplicita(prestamo.monto, prestamo.valorCuota, n);
-    const pagos = (movs || []).filter((m) => m.prestamoId === prestamo.id && m.tipo !== 'Transferencia');
+    const iPeriodo = Number(prestamo.tasaEA) > 0 ? tasaPeriodo(prestamo.tasaEA, dias) : tasaImplicita(prestamo.monto, prestamo.valorCuota, planOriginal.length);
     const previas = Math.max(0, parseInt(prestamo.cuotasPagadasPrevias, 10) || 0);
     const pagadas = Math.min(n, previas + pagos.length);
     const pagado = sum(pagos, (m) => +m.monto);
@@ -409,27 +489,60 @@
     const faltaPagar = sum(pendientes, (c) => c.cuota);
     const intereses = sum(plan, (c) => c.interes);
     const interesesPendientes = sum(pendientes, (c) => c.interes);
+    // El saldo se arma sumando capitales con decimales: redondear al peso evita progresos tipo 2e-16.
+    const capitalPagado = Math.max(0, Math.round(monto - saldo));
+    const cuotasAhorradas = Math.max(0, planOriginal.length - n);
+    const interesAhorrado = Math.max(0, sum(planOriginal, (c) => c.interes) - intereses);
     const proxima = pendientes[0] || null;
     const atrasadas = pendientes.filter((c) => c.fecha < hoy);
     const diasAlPago = proxima ? diffDays(hoy, proxima.fecha) : null;
-    const pagado100 = pagadas >= n;
+    const pagado100 = pagadas >= n || (abonado > 0 && saldo <= 0.005);
 
     let semaforo, mensaje;
-    if (pagado100) { semaforo = 'verde'; mensaje = '¡Préstamo pagado! Ya no te deben cobrar más cuotas.'; }
+    if (pagado100 && cuotasAhorradas > 0) { semaforo = 'verde'; mensaje = `¡Préstamo pagado! Lo liquidaste antes con abonos a capital: te ahorraste ${cuotasAhorradas} cuota(s).`; }
+    else if (pagado100) { semaforo = 'verde'; mensaje = '¡Préstamo pagado! Ya no te deben cobrar más cuotas.'; }
     else if (atrasadas.length) { semaforo = 'rojo'; mensaje = `Tienes ${atrasadas.length} cuota(s) sin registrar desde el ${atrasadas[0].fecha}. Si ya las pagaste, regístralas.`; }
     else if (diasAlPago === 0) { semaforo = 'amarillo'; mensaje = `Hoy te cobran la cuota ${proxima.numero} de ${n}.`; }
     else if (diasAlPago <= aviso) { semaforo = 'amarillo'; mensaje = `Te cobran la cuota ${proxima.numero} de ${n} en ${diasAlPago} día(s).`; }
     else { semaforo = 'verde'; mensaje = `Al día. La cuota ${proxima.numero} de ${n} se cobra el ${proxima.fecha}.`; }
 
     return {
-      plan, n, pagadas, pagado, pendientes, saldo, totalPlan, faltaPagar, intereses, interesesPendientes,
+      plan, planOriginal, n, pagadas, pagado, pendientes, saldo, totalPlan, faltaPagar, intereses, interesesPendientes,
+      abonos, abonado, capitalPagado, cuotasAhorradas, interesAhorrado, pagadoReal: pagado + abonado,
       tasaPeriodo: iPeriodo, tasaEA: Number(prestamo.tasaEA) > 0 ? Number(prestamo.tasaEA) : eaDesdePeriodo(iPeriodo, dias), tasaDeducida: !(Number(prestamo.tasaEA) > 0) && iPeriodo > 0,
-      costoCredito: totalPlan - (Number(prestamo.monto) || 0),
+      costoCredito: totalPlan - monto,
       cuotaTipica: plan.length ? plan[Math.min(pagadas, n - 1)].cuota : 0,
       proxima, diasAlPago, atrasadas, pagado100,
-      progreso: n ? pagadas / n : 0,
+      // "progreso" mide capital amortizado sobre el monto prestado: es lo honesto cuando hay abonos,
+      // porque un abono grande avanza mucho sin pagar una sola cuota. "progresoCuotas" es el conteo
+      // clásico de cuotas (pagadas de n), que al principio del plan siempre va por delante del capital.
+      progreso: monto > 0 ? Math.min(1, capitalPagado / monto) : (pagado100 ? 1 : 0),
+      progresoCuotas: n ? pagadas / n : 0,
       semaforo, mensaje,
       comprometidoPorMes: agruparCuotasPorMes(pendientes),
+    };
+  }
+
+  /**
+   * Qué pasaría si abonas "monto" a capital en "fecha": el número que de verdad importa antes de
+   * decidir. Compara el estado de hoy contra el mismo estado con un abono más, así la simulación
+   * usa exactamente las mismas reglas que el plan real (incluidos los abonos ya registrados).
+   */
+  function simularAbono(prestamo, movs, abono, ctx) {
+    const monto = Number(abono && abono.monto) || 0;
+    const fecha = (abono && abono.fecha) || (ctx && ctx.hoy) || today();
+    const base = estadoPrestamo(prestamo, movs, ctx);
+    const ultima = (e) => (e.plan.length ? e.plan[e.plan.length - 1].fecha : '');
+    if (!(monto > 0)) return { nuevoSaldo: base.saldo, cuotasAhorradas: 0, interesAhorrado: 0, nuevaUltimaFecha: ultima(base), nuevaCuota: base.proxima ? base.proxima.cuota : 0 };
+    const sim = estadoPrestamo(prestamo, (movs || []).concat([{ id: '__simulado__', prestamoId: prestamo.id, prestamoTipo: 'Abono', tipo: 'Gasto', fecha, monto }]), ctx);
+    return {
+      nuevoSaldo: sim.saldo,
+      cuotasAhorradas: Math.max(0, base.n - sim.n),
+      interesAhorrado: Math.max(0, base.intereses - sim.intereses),
+      nuevaUltimaFecha: ultima(sim),
+      // La cuota que interesa es la de después del abono (con abonoReduce 'Cuota' es la que baja),
+      // no la que te cobran mañana: las cuotas anteriores al abono siguen valiendo lo de siempre.
+      nuevaCuota: (sim.plan.filter((c) => c.fecha >= fecha)[0] || {}).cuota || 0,
     };
   }
 
@@ -469,9 +582,10 @@
   const FinCalc = {
     ymd, parse, today, addDays, addMonths, diffDays, startOfWeek, monthKey, daysInMonth, sum,
     tasaMensual, corteDeCompra, pagoDeCorte, planCuotas, estadoTarjeta,
-    totales, inRange, porCentro, porCuenta, porItem, serie, rangoAnterior, pctCambio, recomendaciones,
+    totales, inRange, porCentro, porCuenta, porItem, serie, rangoAnterior, pctCambio, recomendaciones, UMBRALES,
     estadoMetas, siguienteFechaMeta, saldoCuenta, comisionTraslado, CANALES_RETIRO,
-    tasaPeriodo, periodosAnio, tasaImplicita, eaDesdePeriodo, planPrestamo, estadoPrestamo, estadoPrestamos, cuotasPrestamosEnRango, fechaCuotaPrestamo,
+    tasaPeriodo, periodosAnio, tasaImplicita, eaDesdePeriodo, eaDesdeMensual, mensualDesdeEa,
+    planPrestamo, estadoPrestamo, estadoPrestamos, cuotasPrestamosEnRango, fechaCuotaPrestamo, simularAbono, esAbonoCapital,
     normTxt, esUsd, tasaCuenta, aCop, montoEnCuenta,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = FinCalc;
