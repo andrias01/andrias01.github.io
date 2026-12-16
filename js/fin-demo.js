@@ -90,12 +90,13 @@
     usd(C.addDays(hoy, -18), 'c8', 34.5, 'Compra en línea');
     it(add(C.addDays(hoy, -20), 'Gasto', 'c3', 'k4', 1800000, 'Portátil', 12), [['Portátil', 1, 1700000], ['Garantía extendida', 1, 100000]]);
     add(C.addDays(hoy, -3), 'Gasto', 'c7', 'k3', 650000, 'Mantenimiento moto', 6);
-    // Tres casos a propósito: tasa conocida, solo la cuota conocida (la tasa se deduce)
-    // y uno tal como lo cotiza un banco (tasa anual + seguro de vida mensual).
+    // Tres casos a propósito: solo tasa (la cuota se calcula), solo cuota (la tasa se deduce)
+    // y uno con las dos, como viene en un extracto real: el banco causa intereses por días
+    // y su cuota no coincide con la de la anualidad pareja.
     const prestamos = [
       { id: 'pr1', nombre: 'Crédito de libre inversión', entidad: 'Bancolombia', tipo: 'Banco', monto: 12000000, fechaDesembolso: C.addMonths(hoy, -8), cuotasTotal: 36, valorCuota: 0, periodicidadDias: 30, primeraCuotaFecha: C.addMonths(C.addMonths(hoy, -8), 1), diaPago: 5, tasaEA: 21.9, seguro: 18000, cuotasPagadasPrevias: 0, abonoReduce: 'Plazo', centro: 'c11', cuenta: 'k2', notas: 'Obligación 00123456', activo: true },
       { id: 'pr2', nombre: 'Moto', entidad: 'Crediflash', tipo: 'Fintech', monto: 4500000, fechaDesembolso: C.addMonths(hoy, -3), cuotasTotal: 18, valorCuota: 340000, periodicidadDias: 30, primeraCuotaFecha: C.addMonths(C.addMonths(hoy, -3), 1), diaPago: 20, tasaEA: 0, seguro: 0, cuotasPagadasPrevias: 0, abonoReduce: 'Cuota', centro: 'c7', cuenta: 'k2', notas: '', activo: true },
-      { id: 'pr3', nombre: 'Compra de computador', entidad: 'Banco de Bogotá', tipo: 'Banco', monto: 2000000, fechaDesembolso: C.addMonths(hoy, -5), cuotasTotal: 48, valorCuota: 0, periodicidadDias: 30, primeraCuotaFecha: C.addMonths(C.addMonths(hoy, -5), 1), diaPago: 16, tasaEA: 23.87, seguro: 3055, cuotasPagadasPrevias: 0, abonoReduce: 'Plazo', centro: 'c11', cuenta: 'k2', notas: 'Cuota fija, interés fijo', activo: true },
+      { id: 'pr3', nombre: 'Compra de computador', entidad: 'Banco de Bogotá', tipo: 'Banco', monto: 2000000, fechaDesembolso: C.addMonths(hoy, -5), cuotasTotal: 48, valorCuota: 66390, periodicidadDias: 30, primeraCuotaFecha: C.addMonths(C.addMonths(hoy, -5), 1), diaPago: 16, tasaEA: 23.87, seguro: 3160, cuotasPagadasPrevias: 0, abonoReduce: 'Plazo', centro: 'c11', cuenta: 'k2', notas: 'Cuota del extracto; el banco causa intereses por días', activo: true },
     ];
     // Todas las cuotas ya vencidas están pagadas: las 3 últimas se registran como egresos
     // ligados al préstamo y el resto quedan como "pagadas antes de usar la app".

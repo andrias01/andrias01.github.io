@@ -294,7 +294,11 @@
             const prox = e.plan[Math.min(corridas, e.n - 1)];
             const faltan = prox ? C.diffDays(hoy, prox.fecha) : null;
             const fin = e.plan[e.n - 1];
+            // Los bancos causan intereses por días reales; la app usa periodos parejos.
+            // Si la cuota del extracto no coincide con la teórica, se dice en vez de disimularlo.
+            const dif = Number(r.valorCuota) > 0 && e.cuotaTeorica ? Math.round(e.cuotaTipica - e.cuotaTeorica) : 0;
             box.innerHTML = `<b class="num">${money(e.cuotaTipica)}</b> ${periodicidadTxt(r.periodicidadDias)}${Number(r.seguro) ? ` (incluye ${money(r.seguro)} de seguro)` : ''}${e.tasaEA ? ` · ${e.tasaEA.toFixed(2)}% E.A. ≈ ${redondear(C.mensualDesdeEa(e.tasaEA)).toFixed(2)}% E.M.${e.tasaDeducida ? ', deducida de tu cuota' : ''}` : ''}
+              ${Math.abs(dif) >= 5 ? `<br><span class="muted">Por la tasa sola daría ${money(e.cuotaTeorica)}; te cobran ${money(Math.abs(dif))} ${dif > 0 ? 'más' : 'menos'} porque tu banco causa los intereses por días. Mando lo que dice tu extracto.</span>` : ''}
               <br>Primera cuota: <b>${dateLong(r.primeraCuotaFecha)} de ${C.parse(r.primeraCuotaFecha).getFullYear()}</b> · última: <b>${dateLong(fin.fecha)} de ${C.parse(fin.fecha).getFullYear()}</b>
               <br>${corridas > 0
                 ? `Desde el desembolso ya se cobraron <b>${corridas} de ${e.n}</b> cuotas; te faltarían <b>${e.n - corridas}</b>. ${r._alDia ? 'Se guardarán como pagadas.' : '<b>Saldrán como atrasadas</b> porque desmarcaste «Estoy al día».'}`
@@ -315,10 +319,10 @@
           { k: 'cuotasTotal', label: 'Plazo (número de cuotas)', type: 'number', required: true, attrs: 'min="1" max="600" inputmode="numeric"', help: 'Si te cobran cada mes, es el plazo en meses.' },
           { k: 'periodicidadDias', label: '¿Cada cuánto te cobran?', type: 'select', options: PERIODICIDAD },
           { k: 'diaPago', label: '¿Qué día del mes te cobran?', type: 'number', attrs: 'min="1" max="31"', showIf: (r) => Number(r.periodicidadDias) % 30 === 0, help: 'Si el mes es más corto, se cobra el último día.' },
-          { k: 'tasaEA', label: 'Tasa efectiva anual (% E.A.)', type: 'number', attrs: 'min="0" step="0.01" inputmode="decimal"', help: 'Con esto se calcula la cuota. Escribe la anual o la mensual: la otra se llena sola.' },
+          { k: 'tasaEA', label: 'Tasa efectiva anual (% E.A.)', type: 'number', attrs: 'min="0" step="0.01" inputmode="decimal"', help: 'Con esto se reparte cada cuota entre intereses y capital. Escribe la anual o la mensual: la otra se llena sola.' },
           { k: '_tasaMensual', label: 'Tasa efectiva mensual (% E.M.)', type: 'number', attrs: 'min="0" step="0.01" inputmode="decimal"', help: 'La que suelen imprimir los bancos.' },
-          { k: 'valorCuota', label: '¿De cuánto es cada cuota?', type: 'money', full: true, attrs: 'inputmode="numeric"', showIf: (r) => !(Number(r.tasaEA) > 0), help: 'Solo si no sabes la tasa: con esto se deduce. Si escribes la tasa, la cuota se calcula sola y este campo desaparece.' },
           { k: 'seguro', label: 'Seguro o administración por cuota', type: 'money', attrs: 'inputmode="numeric"', help: 'Lo que te suman aparte del capital y los intereses.' },
+          { k: 'valorCuota', label: '¿Cuánto te cobran en total cada cuota?', type: 'money', attrs: 'inputmode="numeric"', help: 'El TOTAL del extracto, con el seguro ya incluido. Déjalo en 0 y se calcula con la tasa.' },
           { k: 'abonoReduce', label: 'Cuando abonas a capital, la entidad…', type: 'select', options: [['Plazo', 'Acorta el plazo (pagas menos cuotas)'], ['Cuota', 'Baja la cuota (mismo plazo)']], help: 'Acortar el plazo es lo que más intereses te ahorra.' },
           { k: '_alDia', label: 'Estoy al día: las cuotas que ya se cobraron desde el desembolso están pagadas', type: 'checkbox', full: true, def: true },
           { k: 'cuenta', label: '¿De qué cuenta te lo descuentan?', type: 'select', options: [['', '—'], ...fuentesDePago().map((c) => [c.id, c.nombre])] },

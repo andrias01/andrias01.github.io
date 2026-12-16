@@ -92,7 +92,14 @@ Cuentas en dólares: `moneda` = `USD`, `tasaCambio` = cuántos pesos vale 1 US$,
 
 Cómo se calculan los préstamos: amortización francesa (cuota fija). El formulario solo pregunta lo que viene en el papel del banco — cuánto te desembolsaron, cuándo, a cuántas cuotas, cada cuánto, qué día del mes te cobran y la tasa — y **deduce todo lo demás**.
 
-**La tasa manda sobre el valor de la cuota.** Si escribes la tasa, la cuota se calcula con ella y el campo del valor de la cuota ni siquiera aparece: así no puede pasar que la tarjeta muestre una cuota que no corresponde a la tasa de al lado. El valor de la cuota solo se pregunta cuando dejas la tasa en 0, y ahí la app **deduce la tasa** a partir de lo que pediste, la cuota y el número de cuotas, y la muestra como "deducida de tu cuota".
+**La tasa y el valor de la cuota hacen cosas distintas y conviene llenar las dos:**
+
+- La **tasa** reparte cada cuota entre intereses y capital.
+- El **valor de la cuota** dice cuánto pagas. Es el **total del extracto, con el seguro ya incluido**.
+
+No se contradicen. Y hace falta poder escribir la cuota porque casi todos los bancos **causan los intereses por días reales** (un mes de 31 días cuesta más que uno de 30), mientras que la amortización de libro usa periodos parejos. Para un crédito real de $2.000.000 al 23,87 % E.A. a 48 cuotas, el banco cobra $66.390 y la fórmula da $65.737: la app muestra lo que dice tu extracto y te explica la diferencia en vez de disimularla.
+
+Si dejas la cuota en 0, se calcula con la tasa. Si dejas la tasa en 0, la app **deduce la tasa** a partir de lo que pediste, la cuota y el número de cuotas, y la muestra como "deducida de tu cuota".
 
 La tasa se puede escribir **anual o mensual**: los bancos suelen imprimir las dos (23,87 % E.A. ≈ 1,80 % E.M.) y la app convierte una en otra mientras escribes. Se guarda siempre la anual.
 
@@ -101,9 +108,32 @@ Lo que se deduce solo, a partir de la fecha de desembolso y del día de cobro:
 | | Cómo sale |
 |---|---|
 | `primeraCuotaFecha` | La primera fecha de cobro que cae en o después de `fechaDesembolso + periodicidadDias`. Desembolso el 16 de julio con cobro el día 16 → primera cuota el 16 de agosto. En los planes mensuales, si el mes es más corto que el día de cobro, se cobra el último día. |
-| `cuotasPagadasPrevias` | Las cuotas que ya se cobraron entre el desembolso y hoy, menos las que ya registraste en la app (si no, se contarían dos veces). Por eso puedes registrar un préstamo que empezaste hace meses sin meter una por una las cuotas viejas. La casilla **«Estoy al día»** lo desactiva: con ella apagada esas cuotas salen como atrasadas. |
+| `cuotasPagadasPrevias` | Las cuotas que ya se cobraron entre el desembolso y hoy, menos las que ya registraste en la app (si no, se contarían dos veces). Por eso puedes registrar un préstamo que empezaste hace meses sin meter una por una las cuotas viejas. **Una cuota que vence hoy no cuenta como pagada**, que es justo lo que dice tu extracto. La casilla **«Estoy al día»** lo desactiva: con ella apagada esas cuotas salen como atrasadas. |
 
 De ahí en adelante, cada cuota que registras queda como un movimiento con `prestamoId`, y es eso lo que hace avanzar el plan. `seguro` es lo que te suman a cada cuota aparte del capital y los intereses.
+
+#### Cómo copiar un extracto
+
+Con un extracto de Bancolombia delante, esto es lo que va en cada campo:
+
+| Extracto | Campo |
+|---|---|
+| FECHA DE DESEMBOLSO `7/16/2026` | ¿Cuándo empezó el préstamo? |
+| VALOR INICIAL `2.000.000` | ¿Cuánto te desembolsaron? |
+| TASA DE INTERÉS E.A. `23,87` | Tasa efectiva anual |
+| SEGURO VIDA `3.160` | Seguro o administración por cuota |
+| TOTAL de la cuota a pagar `66.390` | ¿Cuánto te cobran en total cada cuota? (ya incluye el seguro) |
+| El día del mes en que te cobran | ¿Qué día del mes te cobran? |
+
+Con eso la app reproduce el extracto línea por línea. Sobre el ejemplo de arriba, con la cuota 5 recién facturada:
+
+| | App | Extracto |
+|---|---|---|
+| Interés corriente | 33.983 | 33.990 |
+| Abono a capital | 29.247 | 29.240 |
+| Saldo de capital | 1.888.092 | 1.888.313 |
+
+Los pesos de diferencia son la causación diaria del banco. No se replican a propósito: afinar eso ensuciaría el cálculo para ganar menos de un 0,02 %.
 
 ### Pagar y abonar
 

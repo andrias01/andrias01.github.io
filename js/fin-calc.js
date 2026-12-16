@@ -432,43 +432,71 @@
   }
 
   /**
-   * Cuántas cuotas del plan ya tienen fecha de cobro en o antes de "hoy" (topado en cuotasTotal).
+   * Cuántas cuotas del plan ya VENCIERON antes de "hoy" (topado en cuotasTotal).
    * Sirve para rellenar solo cuotasPagadasPrevias cuando registras un préstamo que empezaste hace
    * meses. Se calcula sobre el plan SIN abonos: cuenta el calendario, no lo que se haya pagado.
+   * OJO con el < : una cuota que vence HOY todavía no está pagada. El extracto del banco lo dice
+   * igual: con cobro el 16 y corte el 16, el último pago aparece como el del mes anterior y la
+   * cuota de hoy figura pendiente. Con <= se contaba una cuota de más y el plan arrancaba corrido.
    */
   function cuotasTranscurridas(prestamo, hoy) {
     const h = String(hoy || today()).slice(0, 10);
     const plan = planPrestamo(prestamo);
     const n = Math.max(1, parseInt(prestamo.cuotasTotal, 10) || 1);
-    return Math.min(n, plan.filter((c) => c.fecha <= h).length);
+    return Math.min(n, plan.filter((c) => c.fecha < h).length);
+  }
+
+  /**
+   * Interés del periodo y cuota base de un préstamo: el punto único donde se decide cómo conviven
+   * tasaEA y valorCuota. No se contradicen, son dos hechos distintos y los dos pueden ser ciertos:
+   *  - tasaEA define el INTERÉS de cada periodo (parte cada cuota entre interés y capital).
+   *  - valorCuota define CUÁNTO SE PAGA cada periodo, y es la cuota TOTAL del extracto, con el
+   *    seguro ya incluido, porque ese es el número que la persona copia del papel.
+   * Por eso el seguro se resta AQUÍ, una sola vez: más abajo el plan le vuelve a sumar "extra" a cada
+   * cuota, y restarlo dos veces (o ninguna) era el bug viejo de la cuota inflada.
+   * Los pesos de diferencia entre la cuota del banco y la anualidad teórica no son un error: el banco
+   * causa intereses por días reales (28, 30, 31) y la anualidad asume periodos uniformes. Esa
+   * diferencia no se calcula, se escribe en valorCuota.
+   * Sin tasaEA se hace lo de siempre: la tasa se deduce de la cuota base (nunca del total con seguro).
+   */
+  function basePrestamo(prestamo) {
+    const P = Number(prestamo.monto) || 0;
+    const n = Math.max(1, parseInt(prestamo.cuotasTotal, 10) || 1);
+    const periodo = Number(prestamo.periodicidadDias) || 30;
+    const extra = Number(prestamo.seguro) || 0;
+    const total = Number(prestamo.valorCuota) || 0;
+    const cuotaBase = total > 0 ? Math.max(0, total - extra) : 0;
+    const i = Number(prestamo.tasaEA) > 0 ? tasaPeriodo(prestamo.tasaEA, periodo)
+      : cuotaBase > 0 ? tasaImplicita(P, cuotaBase, n) : 0;
+    // Cuota que daría la pura anualidad con esa tasa, con seguro: sirve para contrastar con el extracto.
+    const teorica = i > 0 ? (P * i) / (1 - Math.pow(1 + i, -n)) : P / n;
+    return { i, cuotaBase, cuotaTeorica: teorica + extra, seguro: extra, dias: periodo, n, P };
   }
 
   /**
    * Plan de cuotas de un préstamo (sistema francés: cuota fija).
-   * LA TASA MANDA: si el préstamo trae tasaEA, la cuota SIEMPRE sale de la anualidad y valorCuota se
-   * ignora por completo. Si no, se usa el valorCuota que dijo la entidad y de él se deduce la tasa
-   * implícita. Mezclar los dos (cuota de un lado, intereses del otro) dejaba el plan incoherente: la
-   * tarjeta mostraba una cuota que no correspondía a la tasa que se veía al lado, y con valorCuota
-   * escrito "con seguro incluido" el seguro se cobraba dos veces.
+   * El interés de cada periodo sale de la tasa (ver basePrestamo) y el tamaño del pago sale de
+   * valorCuota si lo hay; si no, de la anualidad. Con valorCuota el plazo real puede no caer justo en
+   * cuotasTotal (unos pesos de más por cuota adelantan el pago): el plan se cierra igual en la última
+   * cuota de cuotasTotal, que liquida el saldo que quede. Es honesto y no inventa cuotas extra.
    * "seguro" es lo que se suma a cada cuota (seguros de vida, administración).
    * "abonos" ([{fecha, monto}]) son abonos extraordinarios a capital: lo que ya habías abonado al
    * llegar a cada cuota se descuenta del saldo antes de liquidar su interés. Según prestamo.abonoReduce
    * el abono acorta el plazo ('Plazo', por defecto: misma cuota, menos cuotas) o baja la cuota ('Cuota').
    */
   function planPrestamo(prestamo, abonos) {
-    const P = Number(prestamo.monto) || 0;
-    const n = Math.max(1, parseInt(prestamo.cuotasTotal, 10) || 1);
-    const dias = Number(prestamo.periodicidadDias) || 30;
-    const extra = Number(prestamo.seguro) || 0;
-    const conTasa = Number(prestamo.tasaEA) > 0;
-    const fija = conTasa ? 0 : Number(prestamo.valorCuota) || 0; // con tasa, el valor manual no cuenta
-    const i = conTasa ? tasaPeriodo(prestamo.tasaEA, dias) : fija ? tasaImplicita(P, fija, n) : 0;
+    const base = basePrestamo(prestamo);
+    const P = base.P;
+    const n = base.n;
+    const extra = base.seguro;
+    const fija = base.cuotaBase; // cuota del extracto SIN el seguro (el plan se lo suma abajo)
+    const i = base.i;
     // Los abonos llegan de los movimientos, que vienen en cualquier orden: aquí se aplican por fecha.
     const extras = (abonos || []).map((a) => ({ fecha: String(a.fecha || ''), monto: Number(a.monto) || 0 }))
       .filter((a) => a.monto > 0 && a.fecha).sort((a, b) => a.fecha.localeCompare(b.fecha));
     const hayAbonos = extras.length > 0;
     const bajaCuota = String(prestamo.abonoReduce || 'Plazo') === 'Cuota';
-    // fija solo puede ser > 0 cuando no hay tasaEA: ver el comentario de arriba.
+    // Manda la cuota del extracto si la hay; si no, la anualidad de la tasa (ver basePrestamo).
     let cuota = fija || (i > 0 ? (P * i) / (1 - Math.pow(1 + i, -n)) : P / n);
     const out = [];
     let saldo = P;
@@ -519,7 +547,9 @@
     const plan = abonos.length ? planPrestamo(prestamo, abonos) : planOriginal;
     const n = plan.length;
     const dias = Number(prestamo.periodicidadDias) || 30;
-    const iPeriodo = Number(prestamo.tasaEA) > 0 ? tasaPeriodo(prestamo.tasaEA, dias) : tasaImplicita(prestamo.monto, prestamo.valorCuota, planOriginal.length);
+    // Misma fuente de verdad que el plan: la tasa (o la deducida de la cuota base, sin seguro).
+    const base = basePrestamo(prestamo);
+    const iPeriodo = base.i;
     const previas = Math.max(0, parseInt(prestamo.cuotasPagadasPrevias, 10) || 0);
     const pagadas = Math.min(n, previas + pagos.length);
     const pagado = sum(pagos, (m) => +m.monto);
@@ -554,6 +584,10 @@
       tasaPeriodo: iPeriodo, tasaEA: Number(prestamo.tasaEA) > 0 ? Number(prestamo.tasaEA) : eaDesdePeriodo(iPeriodo, dias), tasaDeducida: !(Number(prestamo.tasaEA) > 0) && iPeriodo > 0,
       costoCredito: totalPlan - monto,
       cuotaTipica: plan.length ? plan[Math.min(pagadas, n - 1)].cuota : 0,
+      // Lo que costaría la cuota si el interés se causara en periodos uniformes, con seguro incluido.
+      // Si el extracto cobra más (causación diaria), la pantalla puede explicar la diferencia en vez
+      // de hacer dudar al usuario de uno de los dos números: los dos son ciertos.
+      cuotaTeorica: base.cuotaTeorica,
       proxima, diasAlPago, fechaUltimaCuota, atrasadas, pagado100,
       // "progreso" mide capital amortizado sobre el monto prestado: es lo honesto cuando hay abonos,
       // porque un abono grande avanza mucho sin pagar una sola cuota. "progresoCuotas" es el conteo
@@ -627,7 +661,7 @@
     totales, inRange, porCentro, porCuenta, porItem, serie, rangoAnterior, pctCambio, recomendaciones, UMBRALES,
     estadoMetas, siguienteFechaMeta, saldoCuenta, comisionTraslado, CANALES_RETIRO,
     tasaPeriodo, periodosAnio, tasaImplicita, eaDesdePeriodo, eaDesdeMensual, mensualDesdeEa,
-    planPrestamo, estadoPrestamo, estadoPrestamos, cuotasPrestamosEnRango, fechaCuotaPrestamo, simularAbono, esAbonoCapital,
+    basePrestamo, planPrestamo, estadoPrestamo, estadoPrestamos, cuotasPrestamosEnRango, fechaCuotaPrestamo, simularAbono, esAbonoCapital,
     primeraCuotaDesde, cuotasTranscurridas,
     normTxt, esUsd, tasaCuenta, aCop, montoEnCuenta,
   };
