@@ -1,0 +1,45 @@
+# ---------------------------------------------------------------------------
+# Este repositorio ES el sitio web: todo lo que se suba queda publicado en
+# GitHub Pages. Por eso las herramientas de desarrollo (memoria para la IA,
+# agentes y pruebas) se quedan solo en tu PC.
+#
+# ¿Quieres versionarlas igual (recomendado si trabajas desde varios equipos)?
+# Borra las líneas de la sección "Herramientas de desarrollo" y haz:
+#   git add CLAUDE.md .claude tests package.json && git commit -m "Herramientas"
+# No publican nada privado: son texto y código de pruebas.
+# ---------------------------------------------------------------------------
+
+# Herramientas de desarrollo (no se publican)
+CLAUDE.md
+.claude/
+tests/
+package.json
+package-lock.json
+
+# Node
+node_modules/
+coverage/
+*.tsbuildinfo
+
+# Credenciales de clasp (si algún día subes el Apps Script desde la terminal)
+.clasp.json
+.clasprc.json
+apps-script/appsscript.json.local
+
+# Sistema operativo y editores
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+.DS_Store
+*.swp
+*~
+.vscode/
+.idea/
+
+# Temporales y respaldos
+*.log
+*.tmp
+*.bak
+*.orig
+*.rej
+/tmp/

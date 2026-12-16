@@ -17,7 +17,7 @@ Google Apps Script (Web App)  →  verifica el token con Google: firma, expiraci
         │                         además que sea el correo del dueño.
         ▼
 Una sola Google Sheet privada (solo en tu Drive)
-        ├── finanzas:  Movimientos, CentrosCosto, Cuentas, MetasAhorro, MovItems, Config
+        ├── finanzas:  Movimientos, CentrosCosto, Cuentas, MetasAhorro, Prestamos, MovItems, Config
         └── recetario: Recetas, RecetaIng, Menu, Despensa, Mercado, CocinaConfig
 ```
 
@@ -31,6 +31,7 @@ Una sola Google Sheet privada (solo en tu Drive)
 - **Indicadores**: día, 7/15/30 días, semana, mes, año o rango personalizado; comparación con el periodo anterior; ingresos y egresos por centro; topes; recomendaciones; comparar días, meses o años (A vs. B); y **en qué exactamente se va el dinero**, a partir del desglose de las facturas.
 - **Tarjetas**: cupo, deuda, disponible, semáforo de uso, cuánto puedes gastar, próximo corte y pago, mejor día para comprar, intereses y cuotas pendientes. Las cuentas en dólares muestran su saldo en US$ con el equivalente en pesos y un botón para actualizar la tasa.
 - **Traslados y retiros**: mueve dinero entre cuentas (débito → efectivo, efectivo → Nequi, pago de tarjeta, etc.). Según el canal (cajero, corresponsal, transferencia, consignación) calcula la comisión con las condiciones que configuraste en cada cuenta, incluidos los retiros gratis del mes, y la registra como gasto en "Comisiones bancarias". Cada cuenta muestra su saldo actual.
+- **Préstamos**: cuánto pediste, con qué entidad, a cuántas cuotas y de cuánto, cada cuánto y qué día te cobran. Muestra el saldo que falta, el plan de cuotas completo (capital, interés y saldo de cada una), el costo total del crédito, cuánto se te va en cuotas este mes y en los próximos 30 días, y avisa cuando se acerca o se pasa un cobro. El botón **✓ Registrar cuota** guarda el pago como egreso y avanza el plan.
 - **Ahorro**: metas con frecuencia, recordatorio y registro de aportes.
 - **Ajustes**: centros de costo (crear, topes, ahorro), cuentas y tarjetas, preferencias, recordatorios y lector de facturas.
 - **Demo**: abre `finanzas.html?demo=1` para probar todo con datos de ejemplo (no guarda nada).
@@ -69,11 +70,12 @@ Se puede volver a cargar sin miedo: las que ya tengas no se duplican. Y se edita
 ## Modelo de datos (Google Sheet)
 | Hoja | Columnas |
 |---|---|
-| Movimientos | id, fecha, tipo (Ingreso/Gasto/Transferencia), centro, cuenta, monto, cuotas, descripcion, notas, metaId, cuentaDestino, canal, refId, montoDivisa, tasa, creado |
+| Movimientos | id, fecha, tipo (Ingreso/Gasto/Transferencia), centro, cuenta, monto, cuotas, descripcion, notas, metaId, prestamoId, cuentaDestino, canal, refId, montoDivisa, tasa, creado |
 | CentrosCosto | id, nombre, icono, color, topeMensual, esAhorro, activo, orden |
 | Cuentas | id, nombre, tipo (Crédito/Débito/Efectivo), cupo, diaCorte, diaPago, tasaEA, cuotaManejo, color, activa, saldoInicial, comCajero, comCorresponsal, comTransferencia, comConsignacion, retirosGratisMes, moneda, tasaCambio, tasaFecha, tasaFuente |
 | MovItems | id, movId, fecha, tipo, centro, cuenta, descripcion, cantidad, valor, origen |
 | MetasAhorro | id, nombre, monto, frecuenciaDias, proximaFecha, objetivo, centro, cuenta, activa |
+| Prestamos | id, nombre, entidad, tipo (Banco/Cooperativa/Fintech/Empresa/Familiar o amigo/Otro), monto, fechaDesembolso, cuotasTotal, valorCuota, periodicidadDias, primeraCuotaFecha, diaPago, tasaEA, seguro, cuotasPagadasPrevias, centro, cuenta, notas, activo |
 | Config | moneda, locale, limiteUso, diasAviso, emailAlertas |
 | Recetas | id, nombre, tipo (Desayuno/Principal/Acompañamiento/Postre/Bebida), proteina, porciones, tiempoMin, dificultad, icono, tags, pasos, tips, activa, creado |
 | RecetaIng | id, recetaId, nombre, cantidad, unidad, categoria, nota, orden |
@@ -88,6 +90,13 @@ Del recetario: `pasos` guarda el paso a paso completo, **un paso por línea**. `
 
 Cuentas en dólares: `moneda` = `USD`, `tasaCambio` = cuántos pesos vale 1 US$, y `tasaFecha`/`tasaFuente` dicen de cuándo y de dónde salió esa tasa. `saldoInicial` de esa cuenta va en dólares. El botón **🤖 Actualizar equivalente** consulta, en este orden: la TRM oficial de Colombia (datos.gov.co), una tasa de mercado y, si ninguna responde, la IA que tengas configurada.
 
+Cómo se calculan los préstamos: amortización francesa (cuota fija). Hay dos formas de registrarlo y las dos sirven:
+
+- **Sabes la tasa**: deja `valorCuota` en 0 y escribe la tasa E.A. La cuota se calcula sola.
+- **Solo sabes lo que te cobran** (lo más común): escribe el valor de la cuota y deja la tasa en 0. La app **deduce la tasa** a partir de lo que pediste, el valor de la cuota y el número de cuotas, y la muestra como "deducida de tu cuota". Así ves cuánto te está costando de verdad el crédito aunque la entidad nunca te lo haya dicho claro.
+
+`seguro` es lo que te suman a cada cuota aparte del capital y los intereses. En los planes mensuales la primera cuota se cobra el día que indiques y de ahí en adelante el `diaPago` de cada mes (si el mes es más corto, el último día); el campo se autocompleta con el día de la primera cuota. `cuotasPagadasPrevias` es para préstamos que empezaste antes de usar la app: esas cuotas cuentan como pagadas sin tener que registrarlas una por una. De ahí en adelante, cada cuota que registras queda como un movimiento con `prestamoId`, y es eso lo que hace avanzar el plan.
+
 Cómo se calculan las tarjetas: una compra entra al corte siguiente y se paga en la fecha de pago de ese corte. Con 2 o más cuotas se aplica la tasa E.A. convertida a mensual (cuota fija). Se asume que pagas cada cuota a tiempo. "Puedes gastar hasta" es lo menor entre el cupo disponible, el uso sano del cupo (30% por defecto) y tu flujo libre del mes.
 
 ## Instalación (unos 20 minutos)
@@ -96,18 +105,38 @@ Cómo se calculan las tarjetas: una compra entra al corte siguiente y se paga en
 1. Crea una Google Sheet nueva (ej. "Finanzas personales").
 2. Menú **Extensiones → Apps Script**.
 3. Borra el contenido de `Código.gs` y pega `apps-script/Code.gs`.
-4. Crea un segundo archivo con **＋ → Secuencia de comandos**, llámalo `FinCalc` y pega `apps-script/FinCalc.gs`.
-5. Crea un tercer archivo igual, llámalo `Cocina` y pega `apps-script/Cocina.gs` (es el recetario; si no lo pones, finanzas funciona igual).
-6. **Configuración del proyecto (⚙️)**: en Zona horaria elige `(GMT-05:00) Bogotá`. Abajo, en **Propiedades del script**, agrega:
+4. Crea un archivo por cada uno de los demás con **＋ → Secuencia de comandos** y pega su
+   contenido. El nombre debe ser el mismo **sin la extensión** (`Modelo`, `Sanitize`, …).
+   El orden en el editor da igual.
+
+   | Archivo | ¿Obligatorio? | Qué hace |
+   |---|---|---|
+   | `Modelo` | sí | las hojas y columnas que se van a crear |
+   | `Sanitize` | sí | revisa y limpia todo lo que entra |
+   | `Schema` | sí | `setup()`, columnas automáticas y `diagnostico()` |
+   | `Datos` | sí | leer y escribir en la hoja |
+   | `Servicios` | sí | lector de facturas con IA y tasa del dólar |
+   | `Alertas` | sí | el correo de recordatorios |
+   | `FinCalc` | sí | los cálculos (copia exacta de `js/fin-calc.js`) |
+   | `Cocina` | no | el recetario. Si no lo pones, finanzas funciona igual |
+
+   > ¿Prefieres no copiar y pegar ocho archivos? Con `clasp` es un solo comando.
+   > Está explicado en `apps-script/LEEME.md`.
+
+5. **Configuración del proyecto (⚙️)**: en Zona horaria elige `(GMT-05:00) Bogotá`. Abajo, en **Propiedades del script**, agrega:
    - `OWNER_EMAIL` = tu correo de Google (el único que entra a finanzas)
    - `CLIENT_ID` = lo obtienes en el paso 2
    - `COCINA_EMAILS` = los otros correos que pueden usar el recetario, separados por coma (ej. `alzateana1993@gmail.com`). Déjalo vacío si vas a ser el único.
    - (opcional, lector de facturas) `AI_PROVIDER` = `openai` y `OPENAI_API_KEY` = tu clave (paso 3)
-7. En el editor elige la función `setup` y pulsa **Ejecutar**. Acepta los permisos (hoja de cálculo, conexiones externas, enviar correo y activadores). Se crean las hojas de las dos apps, los centros de costo iniciales y el recordatorio diario de las 7 a.m.
-8. **Implementar → Nueva implementación → Tipo: Aplicación web**
+6. En el editor elige la función `setup` y pulsa **Ejecutar**. Acepta los permisos (hoja de cálculo, conexiones externas, enviar correo y activadores). Se crean las hojas de las dos apps, los centros de costo iniciales y el recordatorio diario de las 7 a.m. Al terminar, **Ver → Registros** muestra un diagnóstico con lo que falte.
+7. **Implementar → Nueva implementación → Tipo: Aplicación web**
    - Ejecutar como: **Yo**
    - Quién tiene acceso: **Cualquier usuario** (la seguridad la hace la verificación del token de Google)
    - Copia la URL que termina en `/exec`.
+
+> **¿Algo no cuadra más adelante?** Elige la función `diagnostico` y pulsa **Ejecutar**:
+> en **Ver → Registros** te dice exactamente qué propiedad, hoja, columna, archivo o
+> activador falta, sin tocar tus datos.
 
 ### 2. Client ID de Google (gratis)
 1. https://console.cloud.google.com/ → crea un proyecto.
@@ -196,8 +225,9 @@ Si quieres ver cómo se ven las finanzas antes de configurar nada: `https://andr
 | Google no deja iniciar sesión a la otra persona | Falta agregar su correo en **Usuarios de prueba** de la pantalla de consentimiento de OAuth (paso 2) |
 | El recetario dice que el backend no lo tiene | Falta el archivo `Cocina.gs` en el Apps Script, o volver a implementar |
 | Carga pero no trae datos | `API_URL` mal pegada (debe terminar en `/exec`) o la implementación no quedó como "Cualquier usuario" |
-| Cambiaste `Code.gs` y no pasa nada | Falta volver a implementar: ver "Actualizar el backend" abajo |
+| Cambiaste un archivo del backend y no pasa nada | Falta volver a implementar: ver "Actualizar el backend" abajo |
 | Dice "Ejecuta setup() primero" | Ejecuta `setup` una vez desde el editor de Apps Script |
+| Cualquier otra cosa rara | Ejecuta la función `diagnostico` en el editor y mira **Ver → Registros**: dice qué falta |
 
 ### 5. Icono e instalación en el celular
 Ya viene listo: cada app trae su icono de pestaña (`img/favicon.svg` y `img/cocina.svg`) y su manifest (`manifest.webmanifest` y `cocina.webmanifest`), así que las dos se instalan por separado.
@@ -210,13 +240,20 @@ Para la otra persona lo más cómodo es mandarle el enlace de `cocina.html` y qu
 Para cambiar el icono reemplaza los archivos de `img/` conservando los nombres y tamaños: `favicon.svg`, `favicon-32.png`, `apple-touch-icon.png` (180×180), `icon-192.png` e `icon-512.png`. Los PNG deben ser cuadrados y sin transparencia; Android recorta un círculo del centro, así que deja margen en los bordes.
 
 ### Actualizar el backend
-Si cambias `Code.gs`, `FinCalc.gs` o `Cocina.gs`: **Implementar → Gestionar implementaciones → ✏️ Editar → Versión: Nueva versión → Implementar**. Así la URL `/exec` no cambia. Eso es todo: **las hojas y columnas nuevas se crean solas**.
+Si cambias cualquier archivo de `apps-script/`: pégalo en el editor y haz **Implementar → Gestionar implementaciones → ✏️ Editar → Versión: Nueva versión → Implementar**. Así la URL `/exec` no cambia. Eso es todo: **las hojas y columnas nuevas se crean solas**.
 
-La primera petición después de actualizar compara `SCHEMA_VERSION` con lo guardado en las propiedades del script y, si cambió, crea las hojas que falten y agrega al final las columnas nuevas de las que ya existen (nunca mueve ni borra las que tienes). Después solo cuesta leer una propiedad. Si llegas a agregar columnas a `ENTITIES`, súbele el número a `SCHEMA_VERSION` y se repite el proceso.
+La primera petición después de actualizar compara `SCHEMA_VERSION` (en `Modelo.gs`) con lo guardado en las propiedades del script y, si cambió, crea las hojas que falten y agrega al final las columnas nuevas de las que ya existen (nunca mueve ni borra las que tienes). Después solo cuesta leer una propiedad. Si llegas a agregar columnas a `ENTITIES`, súbele el número a `SCHEMA_VERSION` y se repite el proceso.
 
-Solo necesitas ejecutar `setup` a mano la primera vez que instalas (crea además los centros de costo iniciales y el recordatorio diario) o si vienes de la versión 1.
+Solo necesitas ejecutar `setup` a mano la primera vez que instalas (crea además los centros de costo iniciales y el recordatorio diario) o si vienes de la versión 1. Si algo no funciona, ejecuta `diagnostico`.
 
-**Si ya tenías finanzas funcionando y ahora quieres el recetario**: pega `Cocina.gs` como tercer archivo, agrega la propiedad `COCINA_EMAILS`, vuelve a implementar y listo. Las hojas del recetario se crean solas en la siguiente petición (`SCHEMA_VERSION` ya va en `4`) y tus datos de finanzas no se tocan.
+**Si vienes de la versión con un solo `Code.gs`**: ese archivo se dividió en siete
+(`Modelo`, `Sanitize`, `Schema`, `Datos`, `Servicios`, `Alertas` y `Code`). Reemplaza el
+contenido de `Code.gs` por el nuevo y crea los otros seis; `FinCalc` y `Cocina` no cambian.
+Tus datos no se tocan: el esquema es el mismo. Después vuelve a implementar.
+
+**Si ya tenías finanzas funcionando y ahora quieres el recetario**: pega `Cocina.gs` como un archivo más, agrega la propiedad `COCINA_EMAILS`, vuelve a implementar y listo. Las hojas del recetario se crean solas en la siguiente petición (`SCHEMA_VERSION` ya va en `6`) y tus datos de finanzas no se tocan.
+
+**Si ya la tenías y actualizas a la versión con préstamos**: solo vuelve a implementar. La hoja `Prestamos` y la columna `prestamoId` de `Movimientos` se crean solas en la siguiente petición; tus movimientos quedan intactos.
 
 ## Seguridad: qué protege y qué no
 - ✅ Solo un ID token válido de Google, emitido para tu Client ID y con un correo verificado de la lista de autorizados, obtiene datos.

@@ -104,7 +104,9 @@
     Object.keys(by).forEach((k) => by[k].sort((a, b) => (Number(a.orden) || 0) - (Number(b.orden) || 0)));
     return by;
   };
-  const pasosDe = (receta) => String((receta && receta.pasos) || '').split(/\r?\n/).map((s) => s.replace(/^\s*\d+[.)-]\s*/, '').trim()).filter(Boolean);
+  // Un paso por línea. Se le quita la numeración o la viñeta con la que venga escrito
+  // ("1.", "2)", "- ", "• "), porque la app ya numera los pasos al pintarlos.
+  const pasosDe = (receta) => String((receta && receta.pasos) || '').split(/\r?\n/).map((s) => s.replace(/^\s*(?:\d+[.)\-]|[-*•])\s+/, '').trim()).filter(Boolean);
   const tagsDe = (receta) => String((receta && receta.tags) || '').split(/[,;]/).map((s) => s.trim()).filter(Boolean);
   const factorPorciones = (receta, porciones) => (Number(porciones) || 4) / (Number(receta && receta.porciones) || 4);
 
