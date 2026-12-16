@@ -120,9 +120,36 @@ const RANGOS = {
   valor: {},        // los ítems de nómina pueden ser negativos (deducciones)
 };
 
+/**
+ * Topes de las claves numéricas de la configuración, por clave.
+ * Están aquí y no sueltos en normalizeConfig_ para que agregar un umbral nuevo sea una
+ * línea en DEFAULT_CONFIG y otra aquí.
+ * OJO: un 0 vuelve al valor por defecto a propósito (lo hace normalizeConfig_). Un
+ * umbral en 0 dispararía su recomendación siempre, y no hay forma de distinguir
+ * «lo puse en 0» de «el campo llegó vacío».
+ */
+const RANGOS_CONFIG = {
+  diasAviso: { max: 30, entero: true }, // días, no porcentaje: más de un mes no avisa de nada
+  limiteUso: { max: 100 },
+  metaAhorro: { max: 100 },
+  metaAhorroBuena: { max: 100 },
+  maxGastoIngreso: { max: 500 },   // se puede gastar más de lo que se gana
+  usoTarjetaCritico: { max: 100 },
+  avisoTope: { max: 100 },
+  maxCuotaIngreso: { max: 100 },
+  avisoCuotaIngreso: { max: 100 },
+  subidaGastos: { max: 1000 },     // de un mes a otro los gastos sí pueden multiplicarse
+  concentracionCentro: { max: 100 },
+};
+
 /** Columnas de lista cerrada, por nombre. `null` = se valida por entidad, no aquí. */
 function enumDe_(col) {
   if (col === 'moneda') return MONEDAS;
+  // Vacío se deja pasar (normalize_ solo llama a sanEnum_ si hay contenido):
+  // un movimiento viejo sin prestamoTipo cuenta como 'Cuota', y un préstamo sin
+  // abonoReduce como 'Plazo'.
+  if (col === 'prestamoTipo') return TIPOS_PAGO_PRESTAMO;
+  if (col === 'abonoReduce') return MODOS_ABONO;
   if (col === 'tipo') return null; // depende de la entidad
   return null;
 }
@@ -164,6 +191,11 @@ function validarEntidad_(ent, r, out) {
     if (!(sanNumero_(r.monto) > 0)) throw new Error('monto inválido');
     if (!out.fecha) throw new Error('fecha requerida');
     if (!out.cuotas) out.cuotas = 1;
+    // Un pago marcado como cuota o abono tiene que decir a qué préstamo va: sin el
+    // préstamo, el cálculo no sabría de qué saldo descontarlo. Es un bug del cliente.
+    if (String(out.prestamoTipo || '').trim() && !String(out.prestamoId || r.prestamoId || '').trim()) {
+      throw new Error('un abono o cuota necesita el préstamo al que va');
+    }
     if (out.tipo === 'Transferencia') {
       const origen = String(r.cuenta || '').trim();
       const destino = String(r.cuentaDestino || '').trim();
@@ -186,6 +218,9 @@ function validarEntidad_(ent, r, out) {
     if (!(sanNumero_(r.monto) > 0)) throw new Error('¿cuánto pediste prestado?');
     if (!(sanNumero_(r.cuotasTotal) > 0)) throw new Error('¿a cuántas cuotas?');
     if (!out.primeraCuotaFecha) throw new Error('¿cuándo te cobran la primera cuota?');
+    // Si el formulario manda la casilla vacía, se guarda el comportamiento más común
+    // de las entidades: el abono a capital acorta el plazo y la cuota no cambia.
+    if ('abonoReduce' in out && !out.abonoReduce) out.abonoReduce = 'Plazo';
   }
 
   if (ent === 'items') {
@@ -200,15 +235,18 @@ function validarEntidad_(ent, r, out) {
 
 /**
  * Sanea el objeto de configuración contra DEFAULT_CONFIG: respeta el tipo de cada
- * clave y descarta las que no existan.
+ * clave, le aplica su tope de RANGOS_CONFIG y descarta las que no existan.
+ * Un número inválido, negativo o 0 cae al valor por defecto: ver la nota de RANGOS_CONFIG.
  */
 function normalizeConfig_(base, nuevo) {
   const merged = Object.assign({}, base);
   Object.keys(DEFAULT_CONFIG).forEach((k) => {
     if (!(k in (nuevo || {}))) return;
     const t = typeof DEFAULT_CONFIG[k];
-    if (t === 'number') merged[k] = sanNumero_(nuevo[k], { min: 0, def: DEFAULT_CONFIG[k] }) || DEFAULT_CONFIG[k];
-    else if (t === 'boolean') merged[k] = sanBool_(nuevo[k]);
+    if (t === 'number') {
+      const rango = Object.assign({ min: 0, def: DEFAULT_CONFIG[k] }, RANGOS_CONFIG[k] || {});
+      merged[k] = sanNumero_(nuevo[k], rango) || DEFAULT_CONFIG[k];
+    } else if (t === 'boolean') merged[k] = sanBool_(nuevo[k]);
     else merged[k] = sanTexto_(nuevo[k], 60);
   });
   return merged;

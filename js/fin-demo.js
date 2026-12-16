@@ -90,10 +90,12 @@
     usd(C.addDays(hoy, -18), 'c8', 34.5, 'Compra en línea');
     it(add(C.addDays(hoy, -20), 'Gasto', 'c3', 'k4', 1800000, 'Portátil', 12), [['Portátil', 1, 1700000], ['Garantía extendida', 1, 100000]]);
     add(C.addDays(hoy, -3), 'Gasto', 'c7', 'k3', 650000, 'Mantenimiento moto', 6);
-    // Un préstamo con tasa conocida y otro del que solo se sabe la cuota (la tasa se deduce).
+    // Tres casos a propósito: tasa conocida, solo la cuota conocida (la tasa se deduce)
+    // y uno tal como lo cotiza un banco (tasa anual + seguro de vida mensual).
     const prestamos = [
-      { id: 'pr1', nombre: 'Crédito de libre inversión', entidad: 'Bancolombia', tipo: 'Banco', monto: 12000000, fechaDesembolso: C.addMonths(hoy, -8), cuotasTotal: 36, valorCuota: 0, periodicidadDias: 30, primeraCuotaFecha: C.addMonths(C.addMonths(hoy, -8), 1), diaPago: 5, tasaEA: 21.9, seguro: 18000, cuotasPagadasPrevias: 0, centro: 'c11', cuenta: 'k2', notas: 'Obligación 00123456', activo: true },
-      { id: 'pr2', nombre: 'Moto', entidad: 'Crediflash', tipo: 'Fintech', monto: 4500000, fechaDesembolso: C.addMonths(hoy, -3), cuotasTotal: 18, valorCuota: 340000, periodicidadDias: 30, primeraCuotaFecha: C.addMonths(C.addMonths(hoy, -3), 1), diaPago: 20, tasaEA: 0, seguro: 0, cuotasPagadasPrevias: 0, centro: 'c7', cuenta: 'k2', notas: '', activo: true },
+      { id: 'pr1', nombre: 'Crédito de libre inversión', entidad: 'Bancolombia', tipo: 'Banco', monto: 12000000, fechaDesembolso: C.addMonths(hoy, -8), cuotasTotal: 36, valorCuota: 0, periodicidadDias: 30, primeraCuotaFecha: C.addMonths(C.addMonths(hoy, -8), 1), diaPago: 5, tasaEA: 21.9, seguro: 18000, cuotasPagadasPrevias: 0, abonoReduce: 'Plazo', centro: 'c11', cuenta: 'k2', notas: 'Obligación 00123456', activo: true },
+      { id: 'pr2', nombre: 'Moto', entidad: 'Crediflash', tipo: 'Fintech', monto: 4500000, fechaDesembolso: C.addMonths(hoy, -3), cuotasTotal: 18, valorCuota: 340000, periodicidadDias: 30, primeraCuotaFecha: C.addMonths(C.addMonths(hoy, -3), 1), diaPago: 20, tasaEA: 0, seguro: 0, cuotasPagadasPrevias: 0, abonoReduce: 'Cuota', centro: 'c7', cuenta: 'k2', notas: '', activo: true },
+      { id: 'pr3', nombre: 'Compra de computador', entidad: 'Banco de Bogotá', tipo: 'Banco', monto: 2000000, fechaDesembolso: C.addMonths(hoy, -5), cuotasTotal: 48, valorCuota: 0, periodicidadDias: 30, primeraCuotaFecha: C.addMonths(C.addMonths(hoy, -5), 1), diaPago: 16, tasaEA: 23.87, seguro: 3055, cuotasPagadasPrevias: 0, abonoReduce: 'Plazo', centro: 'c11', cuenta: 'k2', notas: 'Cuota fija, interés fijo', activo: true },
     ];
     // Todas las cuotas ya vencidas están pagadas: las 3 últimas se registran como egresos
     // ligados al préstamo y el resto quedan como "pagadas antes de usar la app".
@@ -104,9 +106,12 @@
       pr.cuotasPagadasPrevias = vencidas.length - conMovimiento.length;
       conMovimiento.forEach((q) => {
         const mv = add(q.fecha, 'Gasto', pr.centro, pr.cuenta, q.cuota, `Cuota ${q.numero}/${plan.length} · ${pr.nombre}`);
-        if (mv) mv.prestamoId = pr.id;
+        if (mv) { mv.prestamoId = pr.id; mv.prestamoTipo = 'Cuota'; }
       });
     });
+    // Un abono extraordinario a capital pagado en efectivo, para ver el ahorro en intereses.
+    const abono = add(C.addDays(hoy, -20), 'Gasto', 'c11', 'k1', 1500000, 'Abono a capital · Crédito de libre inversión');
+    if (abono) { abono.prestamoId = 'pr1'; abono.prestamoTipo = 'Abono'; }
     const metas = [
       { id: 'm1', nombre: 'Fondo de emergencia', monto: 500000, frecuenciaDias: 15, proximaFecha: C.addDays(hoy, 2), objetivo: 12000000, centro: 'c10', cuenta: 'k2', activa: true },
       { id: 'm2', nombre: 'Viaje fin de año', monto: 200000, frecuenciaDias: 30, proximaFecha: C.addDays(hoy, -1), objetivo: 2000000, centro: 'c10', cuenta: 'k1', activa: true },

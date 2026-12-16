@@ -41,7 +41,9 @@
   ];
 
   // ================= Utilidades =================
-  const cfg = () => (st.data && st.data.config) || { moneda: CFG.CURRENCY || 'COP', locale: CFG.LOCALE || 'es-CO', limiteUso: 30, diasAviso: 3 };
+  // Los umbrales de las recomendaciones salen de C.UMBRALES, no de aquí: así el
+  // respaldo del navegador, el de la hoja y el del correo diario son el mismo.
+  const cfg = () => (st.data && st.data.config) || Object.assign({ moneda: CFG.CURRENCY || 'COP', locale: CFG.LOCALE || 'es-CO', diasAviso: 3 }, C.UMBRALES);
   let _fmt = null, _fmtKey = '';
   function money(n) {
     const c = cfg();
@@ -297,6 +299,8 @@
     return extra.concat(C.recomendaciones({
       tot: ev.tot, totPrev: ev.prev && ev.prev.tot, centrosRows: ev.centros, centrosPrev: ev.prev && ev.prev.centros,
       tarjetas: conTarjetas ? tarjetasConEstado() : [], metas: conTarjetas ? metasEstado() : [], prestamos: conTarjetas ? prestamosEstado() : [], fmt: money,
+      // `movs` y `flujoLibre` los usa la recomendación de abonar a capital.
+      cfg: cfg(), diasAviso: cfg().diasAviso, flujoLibre: flujoLibreMes(), movs: st.data.movimientos, hoy: C.today(),
     })).sort((a, b) => ['critico', 'alerta', 'info', 'bien'].indexOf(a.nivel) - ['critico', 'alerta', 'info', 'bien'].indexOf(b.nivel));
   }
 
@@ -417,11 +421,12 @@
     const k = cuentasById()[m.cuenta] || {};
     const cuotas = Number(m.cuotas) > 1 ? ` · ${m.cuotas} cuotas` : '';
     const prest = m.prestamoId ? (st.data.prestamos || []).find((x) => x.id === m.prestamoId) : null;
+    const abono = prest && C.esAbonoCapital(m); // un abono a capital no es una cuota más
     const nIt = itemsDe(m.id).length;
     return `<div class="row" data-mov="${esc(m.id)}">
-      <div class="ico" style="background:${esc(c.color || '#272c37')}33">${prest ? '🏦' : esc(c.icono || '•')}</div>
+      <div class="ico" style="background:${esc(c.color || '#272c37')}33">${prest ? (abono ? '💪' : '🏦') : esc(c.icono || '•')}</div>
       <div class="body"><div class="title">${esc(m.descripcion || c.nombre || 'Movimiento')}</div>
-        <div class="sub">${esc(c.nombre || 'Sin centro')} · ${esc(k.nombre || 'Sin cuenta')}${cuotas}${prest ? ` · 🏦 ${esc(prest.entidad || prest.nombre)}` : ''}${nIt ? ` · 🧾 ${nIt} ítem(s)` : ''}</div></div>
+        <div class="sub">${esc(c.nombre || 'Sin centro')} · ${esc(k.nombre || 'Sin cuenta')}${cuotas}${prest ? ` · 🏦 ${esc(prest.entidad || prest.nombre)}${abono ? ' · abono a capital' : ''}` : ''}${nIt ? ` · 🧾 ${nIt} ítem(s)` : ''}</div></div>
       <div class="num ${m.tipo === 'Ingreso' ? 'amt-in' : 'amt-out'}">${m.tipo === 'Ingreso' ? '+' : '−'}${money(m.monto)}${Number(m.montoDivisa) ? `<div class="small muted">${moneyUsd(m.montoDivisa)}</div>` : ''}</div>
     </div>`;
   }
