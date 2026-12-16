@@ -90,14 +90,20 @@ Del recetario: `pasos` guarda el paso a paso completo, **un paso por línea**. `
 
 Cuentas en dólares: `moneda` = `USD`, `tasaCambio` = cuántos pesos vale 1 US$, y `tasaFecha`/`tasaFuente` dicen de cuándo y de dónde salió esa tasa. `saldoInicial` de esa cuenta va en dólares. El botón **🤖 Actualizar equivalente** consulta, en este orden: la TRM oficial de Colombia (datos.gov.co), una tasa de mercado y, si ninguna responde, la IA que tengas configurada.
 
-Cómo se calculan los préstamos: amortización francesa (cuota fija). Hay dos formas de registrarlo y las dos sirven:
+Cómo se calculan los préstamos: amortización francesa (cuota fija). El formulario solo pregunta lo que viene en el papel del banco — cuánto te desembolsaron, cuándo, a cuántas cuotas, cada cuánto, qué día del mes te cobran y la tasa — y **deduce todo lo demás**.
 
-- **Sabes la tasa**: deja `valorCuota` en 0 y escribe la tasa E.A. La cuota se calcula sola.
-- **Solo sabes lo que te cobran** (lo más común): escribe el valor de la cuota y deja la tasa en 0. La app **deduce la tasa** a partir de lo que pediste, el valor de la cuota y el número de cuotas, y la muestra como "deducida de tu cuota". Así ves cuánto te está costando de verdad el crédito aunque la entidad nunca te lo haya dicho claro.
+**La tasa manda sobre el valor de la cuota.** Si escribes la tasa, la cuota se calcula con ella y el campo del valor de la cuota ni siquiera aparece: así no puede pasar que la tarjeta muestre una cuota que no corresponde a la tasa de al lado. El valor de la cuota solo se pregunta cuando dejas la tasa en 0, y ahí la app **deduce la tasa** a partir de lo que pediste, la cuota y el número de cuotas, y la muestra como "deducida de tu cuota".
 
 La tasa se puede escribir **anual o mensual**: los bancos suelen imprimir las dos (23,87 % E.A. ≈ 1,80 % E.M.) y la app convierte una en otra mientras escribes. Se guarda siempre la anual.
 
-`seguro` es lo que te suman a cada cuota aparte del capital y los intereses. En los planes mensuales la primera cuota se cobra el día que indiques y de ahí en adelante el `diaPago` de cada mes (si el mes es más corto, el último día); el campo se autocompleta con el día de la primera cuota. `cuotasPagadasPrevias` es para préstamos que empezaste antes de usar la app: esas cuotas cuentan como pagadas sin tener que registrarlas una por una. De ahí en adelante, cada cuota que registras queda como un movimiento con `prestamoId`, y es eso lo que hace avanzar el plan.
+Lo que se deduce solo, a partir de la fecha de desembolso y del día de cobro:
+
+| | Cómo sale |
+|---|---|
+| `primeraCuotaFecha` | La primera fecha de cobro que cae en o después de `fechaDesembolso + periodicidadDias`. Desembolso el 16 de julio con cobro el día 16 → primera cuota el 16 de agosto. En los planes mensuales, si el mes es más corto que el día de cobro, se cobra el último día. |
+| `cuotasPagadasPrevias` | Las cuotas que ya se cobraron entre el desembolso y hoy, menos las que ya registraste en la app (si no, se contarían dos veces). Por eso puedes registrar un préstamo que empezaste hace meses sin meter una por una las cuotas viejas. La casilla **«Estoy al día»** lo desactiva: con ella apagada esas cuotas salen como atrasadas. |
+
+De ahí en adelante, cada cuota que registras queda como un movimiento con `prestamoId`, y es eso lo que hace avanzar el plan. `seguro` es lo que te suman a cada cuota aparte del capital y los intereses.
 
 ### Pagar y abonar
 

@@ -68,7 +68,7 @@
             ${e.abonado ? `<div class="preview-box small" style="margin-top:10px">💪 Llevas <b class="num">${money(e.abonado)}</b> en abonos a capital: te ahorras <b class="num">${money(e.interesAhorrado)}</b> de intereses${e.cuotasAhorradas ? ` y <b>${e.cuotasAhorradas} cuota(s)</b>` : ''}.</div>` : ''}
             <div class="facts">
               <div><div class="k">Valor de la cuota</div><b class="num">${money(e.cuotaTipica)}</b><div class="small muted">${periodicidadTxt(p.periodicidadDias)}${Number(p.seguro) ? ` · incluye ${money(p.seguro)} de seguro` : ''}</div></div>
-              <div><div class="k">Próximo cobro</div><b>${e.proxima ? dateShort(e.proxima.fecha) : '—'}</b><div class="small muted">${e.proxima ? `cuota ${e.proxima.numero} · ${money(e.proxima.cuota)}` : 'sin cuotas pendientes'}</div></div>
+              <div><div class="k">Próximo cobro</div><b>${e.proxima ? dateShort(e.proxima.fecha) : '—'}</b><div class="small muted">${e.proxima ? `${e.diasAlPago === 0 ? 'hoy' : e.diasAlPago > 0 ? `faltan ${e.diasAlPago} día(s)` : `hace ${-e.diasAlPago} día(s)`} · cuota ${e.proxima.numero} · ${money(e.proxima.cuota)}` : 'sin cuotas pendientes'}</div></div>
               <div><div class="k">Tasa de interés</div><b>${e.tasaEA ? e.tasaEA.toFixed(2) + '% E.A.' : 'Sin interés'}</b><div class="small muted">${e.tasaDeducida ? 'deducida de tu cuota' : e.tasaEA ? (e.tasaPeriodo * 100).toFixed(2) + '% por cuota' : '—'}</div></div>
               <div><div class="k">Costo del crédito</div><b class="num">${money(e.costoCredito)}</b><div class="small muted">intereses y seguros de todo el plan</div></div>
               <div><div class="k">Ya pagaste</div><b class="num">${money(e.totalPlan - e.faltaPagar)}</b><div class="small muted">de ${money(e.totalPlan)}</div></div>
@@ -236,51 +236,71 @@
       });
     }
 
+    /**
+     * Formulario de préstamo. Solo pregunta lo que dice el papel del banco:
+     * cuánto te desembolsaron, cuándo, a cuántas cuotas, cada cuánto, qué día te cobran
+     * y la tasa. Todo lo demás se deduce: la fecha de la primera cuota, el valor de la
+     * cuota y cuántas cuotas ya van corridas desde el desembolso hasta hoy.
+     */
     function openPrestamoForm(p) {
       const movs = p ? movsDe(p.id).length : 0;
       const hoy = C.today();
+      // Cuotas ya registradas como movimientos: no se pueden contar dos veces contra las corridas.
+      const cuotasRegistradas = p ? movsDe(p.id).filter((m) => !esAbono(m)).length : 0;
+      /** Completa el registro con la fecha de la primera cuota, que sale del desembolso. */
+      const conFechas = (r) => ({ ...r, primeraCuotaFecha: C.primeraCuotaDesde(r.fechaDesembolso, r.diaPago, r.periodicidadDias) });
+      const redondear = (x) => Math.round(x * 100) / 100;
+
       entityForm({
         title: p ? 'Editar préstamo' : 'Nuevo préstamo',
         entity: 'prestamos',
-        record: p || { tipo: 'Banco', periodicidadDias: 30, fechaDesembolso: hoy, primeraCuotaFecha: C.addMonths(hoy, 1), diaPago: C.parse(C.addMonths(hoy, 1)).getDate(), cuotasPagadasPrevias: 0, abonoReduce: 'Plazo', activo: true, cuenta: (cuentasActivas().find((c) => c.tipo === 'Débito') || {}).id || '', centro: (centros().find((c) => norm(c.nombre) === 'prestamos') || {}).id || '' },
+        record: p || { tipo: 'Banco', periodicidadDias: 30, fechaDesembolso: hoy, diaPago: C.parse(hoy).getDate(), abonoReduce: 'Plazo', activo: true, _alDia: true, cuenta: (cuentasActivas().find((c) => c.tipo === 'Débito') || {}).id || '', centro: (centros().find((c) => norm(c.nombre) === 'prestamos') || {}).id || '' },
         canDelete: true,
         deleteMsg: movs ? `Este préstamo tiene ${movs} pago(s) registrados. Si lo eliminas, esos egresos se conservan pero dejan de contar como cuotas o abonos. ¿Eliminar de todas formas?` : '¿Eliminar este préstamo?',
         // Los campos que empiezan por "_" son ayudas de la pantalla, no columnas de la hoja.
         beforeSave: async (d) => {
+          const con = conFechas(d);
           const out = {};
-          Object.keys(d).forEach((k) => { if (k[0] !== '_') out[k] = d[k]; });
+          Object.keys(con).forEach((k) => { if (k[0] !== '_') out[k] = con[k]; });
+          // Las cuotas que ya se cobraron antes de hoy se dan por pagadas, menos las que
+          // ya registraste en la app: si no, se contarían dos veces. Restar así deja el
+          // cálculo estable aunque vuelvas a editar el préstamo más adelante.
+          out.cuotasPagadasPrevias = d._alDia ? Math.max(0, C.cuotasTranscurridas(out, C.today()) - cuotasRegistradas) : 0;
           return out.centro ? out : { ...out, centro: await centroPrestamos() };
         },
-        onMount: ({ form, read, set }) => {
+        onMount: ({ form, read, vis }) => {
           const box = form.querySelector('#plSim');
-          // Mientras no se edite a mano, el día de cobro sigue al de la primera cuota.
-          form.elements.diaPago.addEventListener('input', () => { form.elements.diaPago.dataset.manual = '1'; });
-          form.elements.primeraCuotaFecha.addEventListener('change', () => {
-            const f = form.elements.primeraCuotaFecha.value;
-            if (f && !form.elements.diaPago.dataset.manual) set('diaPago', C.parse(f).getDate());
-          });
 
           // Las entidades cotizan la tasa mensual (1,80% E.M.) o la anual (23,87% E.A.).
           // Se guarda SIEMPRE la anual; el campo mensual es solo para poder teclear lo que
           // dice el papel del banco. Los dos quedan sincronizados en los dos sentidos.
           const ea = form.elements.tasaEA;
           const em = form.elements._tasaMensual;
-          const redondear = (x) => Math.round(x * 100) / 100;
           ea.addEventListener('input', () => { em.value = Number(ea.value) > 0 ? redondear(C.mensualDesdeEa(Number(ea.value))) : ''; });
-          em.addEventListener('input', () => { ea.value = Number(em.value) > 0 ? redondear(C.eaDesdeMensual(Number(em.value))) : ''; pintar(); });
+          em.addEventListener('input', () => { ea.value = Number(em.value) > 0 ? redondear(C.eaDesdeMensual(Number(em.value))) : ''; vis(); pintar(); });
           if (Number(ea.value) > 0) em.value = redondear(C.mensualDesdeEa(Number(ea.value)));
+          // El valor de la cuota solo se pregunta cuando no hay tasa, y "vis" solo corre
+          // con "change": sin esto el campo no aparecería hasta salir del campo de la tasa.
+          form.addEventListener('input', vis);
 
           const pintar = () => {
-            const r = read();
-            if (!(Number(r.monto) > 0) || !(Number(r.cuotasTotal) > 0) || !r.primeraCuotaFecha) {
-              box.innerHTML = '<span class="muted">Escribe cuánto pediste, a cuántas cuotas y cuándo te cobran la primera para ver el cálculo.</span>';
+            const r = conFechas(read());
+            if (!(Number(r.monto) > 0) || !(Number(r.cuotasTotal) > 0) || !r.fechaDesembolso) {
+              box.innerHTML = '<span class="muted">Escribe cuánto te desembolsaron, cuándo y a cuántas cuotas para ver el cálculo.</span>';
               return;
             }
-            const e = C.estadoPrestamo({ ...r, id: (p && p.id) || '_sim' }, []);
+            const e = C.estadoPrestamo({ ...r, cuotasPagadasPrevias: 0, id: '_sim' }, [], { hoy });
+            const corridas = C.cuotasTranscurridas(r, hoy);
+            const prox = e.plan[Math.min(corridas, e.n - 1)];
+            const faltan = prox ? C.diffDays(hoy, prox.fecha) : null;
             const fin = e.plan[e.n - 1];
-            box.innerHTML = `Cada cuota: <b class="num">${money(e.cuotaTipica)}</b> ${periodicidadTxt(r.periodicidadDias)}${Number(r.seguro) ? ` (incluye ${money(r.seguro)} de seguro)` : ''} · pagarás <b class="num">${money(e.totalPlan)}</b> en total,
-              es decir <b class="num">${money(e.costoCredito)}</b> más de lo que pediste${e.tasaEA ? ` (${e.tasaEA.toFixed(2)}% E.A. ≈ ${redondear(C.mensualDesdeEa(e.tasaEA)).toFixed(2)}% E.M.${e.tasaDeducida ? ', deducida de tu cuota' : ''})` : ''}.
-              <br>Última cuota: <b>${dateLong(fin.fecha)} de ${C.parse(fin.fecha).getFullYear()}</b>.`;
+            box.innerHTML = `<b class="num">${money(e.cuotaTipica)}</b> ${periodicidadTxt(r.periodicidadDias)}${Number(r.seguro) ? ` (incluye ${money(r.seguro)} de seguro)` : ''}${e.tasaEA ? ` · ${e.tasaEA.toFixed(2)}% E.A. ≈ ${redondear(C.mensualDesdeEa(e.tasaEA)).toFixed(2)}% E.M.${e.tasaDeducida ? ', deducida de tu cuota' : ''}` : ''}
+              <br>Primera cuota: <b>${dateLong(r.primeraCuotaFecha)} de ${C.parse(r.primeraCuotaFecha).getFullYear()}</b> · última: <b>${dateLong(fin.fecha)} de ${C.parse(fin.fecha).getFullYear()}</b>
+              <br>${corridas > 0
+                ? `Desde el desembolso ya se cobraron <b>${corridas} de ${e.n}</b> cuotas; te faltarían <b>${e.n - corridas}</b>. ${r._alDia ? 'Se guardarán como pagadas.' : '<b>Saldrán como atrasadas</b> porque desmarcaste «Estoy al día».'}`
+                : 'Todavía no te han cobrado ninguna cuota.'}
+              ${faltan !== null && faltan >= 0 ? ` El próximo cobro es ${faltan === 0 ? '<b>hoy</b>' : `en <b>${faltan} día(s)</b>`}, el ${dateLong(prox.fecha)}.` : ''}
+              <br>En total pagarás <b class="num">${money(e.totalPlan)}</b>: <b class="num">${money(e.costoCredito)}</b> más de lo que te prestaron.`;
           };
           form.addEventListener('input', pintar);
           form.addEventListener('change', pintar);
@@ -291,17 +311,16 @@
           { k: 'entidad', label: '¿Con qué entidad lo tienes?', required: true, attrs: 'maxlength="40" placeholder="Ej. Bancolombia, Nequi, un familiar"' },
           { k: 'tipo', label: 'Tipo de prestamista', type: 'select', options: ['Banco', 'Cooperativa', 'Fintech', 'Empresa', 'Familiar o amigo', 'Otro'] },
           { k: 'monto', label: '¿Cuánto te desembolsaron?', type: 'money', required: true, attrs: 'inputmode="numeric"' },
-          { k: 'fechaDesembolso', label: '¿Cuándo te lo desembolsaron?', type: 'date' },
+          { k: 'fechaDesembolso', label: '¿Cuándo empezó el préstamo?', type: 'date', required: true, help: 'La fecha del desembolso. De aquí salen todas las demás fechas.' },
           { k: 'cuotasTotal', label: 'Plazo (número de cuotas)', type: 'number', required: true, attrs: 'min="1" max="600" inputmode="numeric"', help: 'Si te cobran cada mes, es el plazo en meses.' },
-          { k: 'valorCuota', label: '¿De cuánto es cada cuota?', type: 'money', attrs: 'inputmode="numeric"', help: 'Si no la sabes, déjala en 0 y se calcula con la tasa.' },
           { k: 'periodicidadDias', label: '¿Cada cuánto te cobran?', type: 'select', options: PERIODICIDAD },
-          { k: 'primeraCuotaFecha', label: '¿Cuándo te cobran la primera cuota?', type: 'date', required: true },
-          { k: 'diaPago', label: 'Día de cobro de cada mes', type: 'number', attrs: 'min="1" max="31"', showIf: (r) => Number(r.periodicidadDias) % 30 === 0, help: 'Si el mes es más corto, se cobra el último día.' },
-          { k: 'tasaEA', label: 'Tasa efectiva anual (% E.A.)', type: 'number', attrs: 'min="0" step="0.01" inputmode="decimal"', help: 'Si la dejas en 0, se deduce del valor de la cuota.' },
-          { k: '_tasaMensual', label: 'Tasa efectiva mensual (% E.M.)', type: 'number', attrs: 'min="0" step="0.01" inputmode="decimal"', help: 'La que suelen imprimir los bancos. Se convierte sola a anual.' },
+          { k: 'diaPago', label: '¿Qué día del mes te cobran?', type: 'number', attrs: 'min="1" max="31"', showIf: (r) => Number(r.periodicidadDias) % 30 === 0, help: 'Si el mes es más corto, se cobra el último día.' },
+          { k: 'tasaEA', label: 'Tasa efectiva anual (% E.A.)', type: 'number', attrs: 'min="0" step="0.01" inputmode="decimal"', help: 'Con esto se calcula la cuota. Escribe la anual o la mensual: la otra se llena sola.' },
+          { k: '_tasaMensual', label: 'Tasa efectiva mensual (% E.M.)', type: 'number', attrs: 'min="0" step="0.01" inputmode="decimal"', help: 'La que suelen imprimir los bancos.' },
+          { k: 'valorCuota', label: '¿De cuánto es cada cuota?', type: 'money', full: true, attrs: 'inputmode="numeric"', showIf: (r) => !(Number(r.tasaEA) > 0), help: 'Solo si no sabes la tasa: con esto se deduce. Si escribes la tasa, la cuota se calcula sola y este campo desaparece.' },
           { k: 'seguro', label: 'Seguro o administración por cuota', type: 'money', attrs: 'inputmode="numeric"', help: 'Lo que te suman aparte del capital y los intereses.' },
-          { k: 'cuotasPagadasPrevias', label: 'Cuotas que ya habías pagado antes de registrarlo', type: 'number', attrs: 'min="0" max="600"', help: 'Para préstamos que empezaste antes de usar la app.' },
           { k: 'abonoReduce', label: 'Cuando abonas a capital, la entidad…', type: 'select', options: [['Plazo', 'Acorta el plazo (pagas menos cuotas)'], ['Cuota', 'Baja la cuota (mismo plazo)']], help: 'Acortar el plazo es lo que más intereses te ahorra.' },
+          { k: '_alDia', label: 'Estoy al día: las cuotas que ya se cobraron desde el desembolso están pagadas', type: 'checkbox', full: true, def: true },
           { k: 'cuenta', label: '¿De qué cuenta te lo descuentan?', type: 'select', options: [['', '—'], ...fuentesDePago().map((c) => [c.id, c.nombre])] },
           { k: 'centro', label: 'Centro de costo de las cuotas', type: 'select', options: [['', '—'], ...centros().map((c) => [c.id, `${c.icono || ''} ${c.nombre}`])], help: 'Si lo dejas en —, se usa un centro "Préstamos".' },
           { k: 'notas', label: 'Notas', full: true, attrs: 'maxlength="200" placeholder="Ej. número de obligación, codeudor…"' },

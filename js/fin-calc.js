@@ -410,9 +410,47 @@
   }
 
   /**
+   * Fecha de la primera cuota deducida del desembolso: así el formulario no tiene que preguntarla.
+   * Regla única y explicable: la primera fecha de cobro que cae EN O DESPUÉS de
+   * fechaDesembolso + periodicidadDias (nunca cobran el mismo día que te prestan).
+   *  - Planes mensuales (periodicidadDias múltiplo de 30): la primera vez que llega el diaPago a
+   *    partir de esa fecha; si el mes es más corto que diaPago, el último día del mes.
+   *  - Otras periodicidades (7, 15, 45 días…): el diaPago no aplica, es desembolso + periodicidad.
+   *  - Sin diaPago válido se usa el día del desembolso.
+   */
+  function primeraCuotaDesde(fechaDesembolso, diaPago, periodicidadDias) {
+    const f = String(fechaDesembolso || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(f)) return '';
+    const dias = Number(periodicidadDias) || 30;
+    const base = addDays(f, dias);
+    if (dias % 30 !== 0) return base;
+    const dia = parseInt(diaPago, 10) > 0 ? parseInt(diaPago, 10) : parse(f).getDate();
+    const b = parse(base);
+    const esteMes = dateWithDay(b.getFullYear(), b.getMonth(), dia);
+    // Si el día de cobro de ese mes ya pasó, el cobro se corre al mes siguiente.
+    return esteMes >= base ? esteMes : addMonths(base, 1, dia);
+  }
+
+  /**
+   * Cuántas cuotas del plan ya tienen fecha de cobro en o antes de "hoy" (topado en cuotasTotal).
+   * Sirve para rellenar solo cuotasPagadasPrevias cuando registras un préstamo que empezaste hace
+   * meses. Se calcula sobre el plan SIN abonos: cuenta el calendario, no lo que se haya pagado.
+   */
+  function cuotasTranscurridas(prestamo, hoy) {
+    const h = String(hoy || today()).slice(0, 10);
+    const plan = planPrestamo(prestamo);
+    const n = Math.max(1, parseInt(prestamo.cuotasTotal, 10) || 1);
+    return Math.min(n, plan.filter((c) => c.fecha <= h).length);
+  }
+
+  /**
    * Plan de cuotas de un préstamo (sistema francés: cuota fija).
-   * Si la entidad ya dijo cuánto vale la cuota se usa ese valor; cuando además no sabes la tasa,
-   * se deduce de lo que te cobran. "seguro" es lo que se suma a cada cuota (seguros, administración).
+   * LA TASA MANDA: si el préstamo trae tasaEA, la cuota SIEMPRE sale de la anualidad y valorCuota se
+   * ignora por completo. Si no, se usa el valorCuota que dijo la entidad y de él se deduce la tasa
+   * implícita. Mezclar los dos (cuota de un lado, intereses del otro) dejaba el plan incoherente: la
+   * tarjeta mostraba una cuota que no correspondía a la tasa que se veía al lado, y con valorCuota
+   * escrito "con seguro incluido" el seguro se cobraba dos veces.
+   * "seguro" es lo que se suma a cada cuota (seguros de vida, administración).
    * "abonos" ([{fecha, monto}]) son abonos extraordinarios a capital: lo que ya habías abonado al
    * llegar a cada cuota se descuenta del saldo antes de liquidar su interés. Según prestamo.abonoReduce
    * el abono acorta el plazo ('Plazo', por defecto: misma cuota, menos cuotas) o baja la cuota ('Cuota').
@@ -422,13 +460,15 @@
     const n = Math.max(1, parseInt(prestamo.cuotasTotal, 10) || 1);
     const dias = Number(prestamo.periodicidadDias) || 30;
     const extra = Number(prestamo.seguro) || 0;
-    const fija = Number(prestamo.valorCuota) || 0;
-    const i = Number(prestamo.tasaEA) > 0 ? tasaPeriodo(prestamo.tasaEA, dias) : fija ? tasaImplicita(P, fija, n) : 0;
+    const conTasa = Number(prestamo.tasaEA) > 0;
+    const fija = conTasa ? 0 : Number(prestamo.valorCuota) || 0; // con tasa, el valor manual no cuenta
+    const i = conTasa ? tasaPeriodo(prestamo.tasaEA, dias) : fija ? tasaImplicita(P, fija, n) : 0;
     // Los abonos llegan de los movimientos, que vienen en cualquier orden: aquí se aplican por fecha.
     const extras = (abonos || []).map((a) => ({ fecha: String(a.fecha || ''), monto: Number(a.monto) || 0 }))
       .filter((a) => a.monto > 0 && a.fecha).sort((a, b) => a.fecha.localeCompare(b.fecha));
     const hayAbonos = extras.length > 0;
     const bajaCuota = String(prestamo.abonoReduce || 'Plazo') === 'Cuota';
+    // fija solo puede ser > 0 cuando no hay tasaEA: ver el comentario de arriba.
     let cuota = fija || (i > 0 ? (P * i) / (1 - Math.pow(1 + i, -n)) : P / n);
     const out = [];
     let saldo = P;
@@ -496,6 +536,8 @@
     const proxima = pendientes[0] || null;
     const atrasadas = pendientes.filter((c) => c.fecha < hoy);
     const diasAlPago = proxima ? diffDays(hoy, proxima.fecha) : null;
+    // Cuándo se acaba de pagar, ya con abonos aplicados: la pantalla no tiene que buscar plan[n-1].
+    const fechaUltimaCuota = pendientes.length ? plan[n - 1].fecha : null;
     const pagado100 = pagadas >= n || (abonado > 0 && saldo <= 0.005);
 
     let semaforo, mensaje;
@@ -512,7 +554,7 @@
       tasaPeriodo: iPeriodo, tasaEA: Number(prestamo.tasaEA) > 0 ? Number(prestamo.tasaEA) : eaDesdePeriodo(iPeriodo, dias), tasaDeducida: !(Number(prestamo.tasaEA) > 0) && iPeriodo > 0,
       costoCredito: totalPlan - monto,
       cuotaTipica: plan.length ? plan[Math.min(pagadas, n - 1)].cuota : 0,
-      proxima, diasAlPago, atrasadas, pagado100,
+      proxima, diasAlPago, fechaUltimaCuota, atrasadas, pagado100,
       // "progreso" mide capital amortizado sobre el monto prestado: es lo honesto cuando hay abonos,
       // porque un abono grande avanza mucho sin pagar una sola cuota. "progresoCuotas" es el conteo
       // clásico de cuotas (pagadas de n), que al principio del plan siempre va por delante del capital.
@@ -586,6 +628,7 @@
     estadoMetas, siguienteFechaMeta, saldoCuenta, comisionTraslado, CANALES_RETIRO,
     tasaPeriodo, periodosAnio, tasaImplicita, eaDesdePeriodo, eaDesdeMensual, mensualDesdeEa,
     planPrestamo, estadoPrestamo, estadoPrestamos, cuotasPrestamosEnRango, fechaCuotaPrestamo, simularAbono, esAbonoCapital,
+    primeraCuotaDesde, cuotasTranscurridas,
     normTxt, esUsd, tasaCuenta, aCop, montoEnCuenta,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = FinCalc;
