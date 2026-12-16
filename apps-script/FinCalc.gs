@@ -199,7 +199,7 @@
 
   /** Recomendaciones automáticas basadas en reglas. */
   function recomendaciones(ctx) {
-    const { tot, totPrev, centrosRows, centrosPrev, tarjetas, metas, fmt } = ctx;
+    const { tot, totPrev, centrosRows, centrosPrev, tarjetas, metas, prestamos, fmt } = ctx;
     const r = [];
     if (tot.ingresos > 0) {
       if (tot.tasaAhorro < 0.1) r.push({ nivel: 'alerta', texto: `Tu tasa de ahorro es ${Math.round(tot.tasaAhorro * 100)}%. La meta recomendada es al menos 10–20% de tus ingresos.` });
@@ -231,6 +231,22 @@
       if (t.estado.diasAlPago >= 0 && t.estado.diasAlPago <= 5 && t.estado.valorProximoPago > 0) r.push({ nivel: 'alerta', texto: `Tarjeta ${t.nombre}: paga ${fmt(t.estado.valorProximoPago)} antes del ${t.estado.proximoPago}.` });
     });
     (metas || []).filter((m) => m.vencida).forEach((m) => r.push({ nivel: 'alerta', texto: `Ahorro pendiente: ${m.nombre} (${fmt(m.monto)}) desde el ${m.proximaFecha}.` }));
+    (prestamos || []).forEach((p) => {
+      const e = p.estado;
+      if (e.pagado100) return;
+      if (e.atrasadas.length) r.push({ nivel: 'critico', texto: `Préstamo ${p.nombre} (${p.entidad || 'sin entidad'}): ${e.atrasadas.length} cuota(s) sin registrar desde el ${e.atrasadas[0].fecha}.` });
+      else if (e.diasAlPago !== null && e.diasAlPago <= 5) r.push({ nivel: 'alerta', texto: `Préstamo ${p.nombre}: te cobran ${fmt(e.proxima.cuota)} el ${e.proxima.fecha} (cuota ${e.proxima.numero} de ${e.n}).` });
+    });
+    if (prestamos && prestamos.length) {
+      const vivos = prestamos.filter((p) => !p.estado.pagado100);
+      const deuda = sum(vivos, (p) => p.estado.saldo);
+      if (deuda > 0) {
+        const cuotaMes = sum(vivos, (p) => (p.estado.proxima ? p.estado.proxima.cuota : 0));
+        if (tot.ingresos > 0 && cuotaMes / tot.ingresos > 0.3) r.push({ nivel: 'critico', texto: `Tus cuotas de préstamos (${fmt(cuotaMes)}) se llevan el ${Math.round((cuotaMes / tot.ingresos) * 100)}% de tus ingresos. Lo sano es no pasar del 30%.` });
+        else if (tot.ingresos > 0 && cuotaMes / tot.ingresos > 0.2) r.push({ nivel: 'alerta', texto: `Tus cuotas de préstamos (${fmt(cuotaMes)}) son el ${Math.round((cuotaMes / tot.ingresos) * 100)}% de tus ingresos.` });
+        else r.push({ nivel: 'info', texto: `Debes ${fmt(deuda)} en ${vivos.length} préstamo(s). Pagarás ${fmt(sum(vivos, (p) => p.estado.interesesPendientes))} más en intereses.` });
+      }
+    }
     if (tot.ingresos > 0 && tarjetas && tarjetas.length) {
       const prox = sum(tarjetas, (t) => t.estado.valorProximoPago);
       if (prox / tot.ingresos > 0.3) r.push({ nivel: 'alerta', texto: `Tus pagos de tarjeta del próximo mes (${fmt(prox)}) superan el 30% de tus ingresos del periodo.` });
@@ -313,6 +329,125 @@
     return res;
   }
 
+  // ---------- Préstamos y créditos ----------
+  // Cada cuántos días se cobra la cuota -> cuántas cuotas caben en un año.
+  const PERIODOS_ANIO = { 7: 52, 15: 24, 30: 12, 60: 6, 90: 4, 180: 2, 365: 1 };
+  const periodosAnio = (dias) => PERIODOS_ANIO[Number(dias) || 30] || 365 / (Number(dias) || 30);
+  /** Tasa efectiva del periodo de cobro a partir de la tasa efectiva anual (%). */
+  const tasaPeriodo = (ea, dias) => { const e = Number(ea) || 0; return e > 0 ? Math.pow(1 + e / 100, 1 / periodosAnio(dias)) - 1 : 0; };
+
+  /**
+   * Tasa del periodo que hace que n cuotas de "cuota" paguen un préstamo de P (TIR, por bisección).
+   * Sirve cuando sabes lo que pediste y lo que te cobran, pero no la tasa: el caso más común.
+   */
+  function tasaImplicita(P, cuota, n) {
+    const p = Number(P) || 0, c = Number(cuota) || 0, k = Math.max(1, parseInt(n, 10) || 1);
+    if (!(p > 0) || !(c > 0) || c * k <= p) return 0; // sin intereses (o la cuota ni siquiera cubre el capital)
+    const vp = (i) => (i > 0 ? (c * (1 - Math.pow(1 + i, -k))) / i : c * k);
+    let lo = 0, hi = 1; // hasta 100% por periodo
+    while (vp(hi) > p && hi < 100) hi *= 2;
+    for (let it = 0; it < 80; it++) { const mid = (lo + hi) / 2; if (vp(mid) > p) lo = mid; else hi = mid; }
+    return (lo + hi) / 2;
+  }
+
+  /** Tasa efectiva anual (%) equivalente a una tasa del periodo. */
+  const eaDesdePeriodo = (i, dias) => (Math.pow(1 + (Number(i) || 0), periodosAnio(dias)) - 1) * 100;
+
+  /** Fecha de la cuota k (k = 0 es la primera). Los planes mensuales respetan el día de cobro. */
+  function fechaCuotaPrestamo(prestamo, k) {
+    const dias = Number(prestamo.periodicidadDias) || 30;
+    const primera = prestamo.primeraCuotaFecha || today();
+    if (!k) return primera;
+    if (dias % 30 === 0) return addMonths(primera, (dias / 30) * k, Number(prestamo.diaPago) || parse(primera).getDate());
+    return addDays(primera, dias * k);
+  }
+
+  /**
+   * Plan de cuotas de un préstamo (sistema francés: cuota fija).
+   * Si la entidad ya dijo cuánto vale la cuota se usa ese valor; cuando además no sabes la tasa,
+   * se deduce de lo que te cobran. "seguro" es lo que se suma a cada cuota (seguros, administración).
+   */
+  function planPrestamo(prestamo) {
+    const P = Number(prestamo.monto) || 0;
+    const n = Math.max(1, parseInt(prestamo.cuotasTotal, 10) || 1);
+    const dias = Number(prestamo.periodicidadDias) || 30;
+    const extra = Number(prestamo.seguro) || 0;
+    const fija = Number(prestamo.valorCuota) || 0;
+    const i = Number(prestamo.tasaEA) > 0 ? tasaPeriodo(prestamo.tasaEA, dias) : fija ? tasaImplicita(P, fija, n) : 0;
+    const cuota = fija || (i > 0 ? (P * i) / (1 - Math.pow(1 + i, -n)) : P / n);
+    const out = [];
+    let saldo = P;
+    for (let k = 0; k < n; k++) {
+      const interes = saldo * i;
+      // En la última cuota se abona todo el saldo que quede, así el plan siempre cierra en cero.
+      const capital = k === n - 1 ? saldo : Math.max(0, Math.min(saldo, cuota - interes));
+      saldo -= capital;
+      out.push({ numero: k + 1, fecha: fechaCuotaPrestamo(prestamo, k), cuota: capital + interes + extra, capital, interes, seguro: extra, saldo, prestamoId: prestamo.id, nombre: prestamo.nombre, entidad: prestamo.entidad });
+    }
+    return out;
+  }
+
+  /**
+   * Estado de un préstamo a la fecha "hoy".
+   * Las cuotas pagadas se cuentan de los movimientos marcados con prestamoId
+   * más las que ya habías pagado antes de registrarlo en la app.
+   */
+  function estadoPrestamo(prestamo, movs, ctx) {
+    const hoy = (ctx && ctx.hoy) || today();
+    const aviso = (ctx && ctx.diasAviso) || 0;
+    const plan = planPrestamo(prestamo);
+    const n = plan.length;
+    const dias = Number(prestamo.periodicidadDias) || 30;
+    const iPeriodo = Number(prestamo.tasaEA) > 0 ? tasaPeriodo(prestamo.tasaEA, dias) : tasaImplicita(prestamo.monto, prestamo.valorCuota, n);
+    const pagos = (movs || []).filter((m) => m.prestamoId === prestamo.id && m.tipo !== 'Transferencia');
+    const previas = Math.max(0, parseInt(prestamo.cuotasPagadasPrevias, 10) || 0);
+    const pagadas = Math.min(n, previas + pagos.length);
+    const pagado = sum(pagos, (m) => +m.monto);
+    const pendientes = plan.slice(pagadas);
+    const saldo = sum(pendientes, (c) => c.capital);
+    const totalPlan = sum(plan, (c) => c.cuota);
+    const faltaPagar = sum(pendientes, (c) => c.cuota);
+    const intereses = sum(plan, (c) => c.interes);
+    const interesesPendientes = sum(pendientes, (c) => c.interes);
+    const proxima = pendientes[0] || null;
+    const atrasadas = pendientes.filter((c) => c.fecha < hoy);
+    const diasAlPago = proxima ? diffDays(hoy, proxima.fecha) : null;
+    const pagado100 = pagadas >= n;
+
+    let semaforo, mensaje;
+    if (pagado100) { semaforo = 'verde'; mensaje = '¡Préstamo pagado! Ya no te deben cobrar más cuotas.'; }
+    else if (atrasadas.length) { semaforo = 'rojo'; mensaje = `Tienes ${atrasadas.length} cuota(s) sin registrar desde el ${atrasadas[0].fecha}. Si ya las pagaste, regístralas.`; }
+    else if (diasAlPago === 0) { semaforo = 'amarillo'; mensaje = `Hoy te cobran la cuota ${proxima.numero} de ${n}.`; }
+    else if (diasAlPago <= aviso) { semaforo = 'amarillo'; mensaje = `Te cobran la cuota ${proxima.numero} de ${n} en ${diasAlPago} día(s).`; }
+    else { semaforo = 'verde'; mensaje = `Al día. La cuota ${proxima.numero} de ${n} se cobra el ${proxima.fecha}.`; }
+
+    return {
+      plan, n, pagadas, pagado, pendientes, saldo, totalPlan, faltaPagar, intereses, interesesPendientes,
+      tasaPeriodo: iPeriodo, tasaEA: Number(prestamo.tasaEA) > 0 ? Number(prestamo.tasaEA) : eaDesdePeriodo(iPeriodo, dias), tasaDeducida: !(Number(prestamo.tasaEA) > 0) && iPeriodo > 0,
+      costoCredito: totalPlan - (Number(prestamo.monto) || 0),
+      cuotaTipica: plan.length ? plan[Math.min(pagadas, n - 1)].cuota : 0,
+      proxima, diasAlPago, atrasadas, pagado100,
+      progreso: n ? pagadas / n : 0,
+      semaforo, mensaje,
+      comprometidoPorMes: agruparCuotasPorMes(pendientes),
+    };
+  }
+
+  /** Estado de todos los préstamos activos, del cobro más próximo al más lejano. */
+  function estadoPrestamos(prestamos, movs, ctx) {
+    return (prestamos || []).filter((p) => p.activo !== false && p.activo !== 'FALSE')
+      .map((p) => ({ ...p, estado: estadoPrestamo(p, movs, ctx) }))
+      .sort((a, b) => {
+        if (a.estado.pagado100 !== b.estado.pagado100) return a.estado.pagado100 ? 1 : -1;
+        return String(a.estado.proxima ? a.estado.proxima.fecha : '9999').localeCompare(String(b.estado.proxima ? b.estado.proxima.fecha : '9999'));
+      });
+  }
+
+  /** Cuánto suman las cuotas de todos los préstamos que caen dentro de un rango de fechas. */
+  function cuotasPrestamosEnRango(prestamosConEstado, desde, hasta) {
+    return sum(prestamosConEstado || [], (p) => sum(p.estado.pendientes.filter((c) => c.fecha >= desde && c.fecha <= hasta), (c) => c.cuota));
+  }
+
   // ---------- Metas de ahorro ----------
   function estadoMetas(metas, movs, hoy) {
     hoy = hoy || today();
@@ -336,6 +471,7 @@
     tasaMensual, corteDeCompra, pagoDeCorte, planCuotas, estadoTarjeta,
     totales, inRange, porCentro, porCuenta, porItem, serie, rangoAnterior, pctCambio, recomendaciones,
     estadoMetas, siguienteFechaMeta, saldoCuenta, comisionTraslado, CANALES_RETIRO,
+    tasaPeriodo, periodosAnio, tasaImplicita, eaDesdePeriodo, planPrestamo, estadoPrestamo, estadoPrestamos, cuotasPrestamosEnRango, fechaCuotaPrestamo,
     normTxt, esUsd, tasaCuenta, aCop, montoEnCuenta,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = FinCalc;

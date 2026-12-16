@@ -72,7 +72,7 @@ function cocinaBootstrap_(user) {
   };
 }
 
-/** Reglas propias de las hojas del recetario (lo llama normalize_ en Code.gs). */
+/** Reglas propias de las hojas del recetario (lo llama normalize_ en Sanitize.gs). */
 function validarCocina_(ent, rec, out) {
   if (ent === 'recetas') {
     if ('nombre' in out && !String(out.nombre).trim()) throw new Error('la receta necesita un nombre');
